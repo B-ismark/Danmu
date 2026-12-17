@@ -81,6 +81,7 @@ import { SCENE } from '@/lib/scene-palette';
 import { wallApertures, skirtingRuns, type Aperture } from '@/lib/apertures';
 import { wallSegments, footprintBounds } from '@/lib/footprint';
 import { WALL_KEY } from '@/lib/pick-through';
+import { cutInPass, registerCutAwayHider } from '@/lib/cut-away-reveal';
 import { cutAwayWithWall } from '@/lib/near-wall';
 import {
   floorFinishKey,
@@ -526,13 +527,34 @@ type WallSeg = ReturnType<typeof wallSegments>[number];
  *  `visible` is the right switch HERE and is the wrong one in `CutAway.tsx`: the
  *  skirting casts no shadow, so leaving the shadow pass costs nothing it was doing.
  *  It does take the wall's right-click (`WALL_KEY`), and a hidden board drops out of
- *  the raycast with it. */
+ *  the raycast with it.
+ *
+ *  A mirror asks the same question again from its own eye, so a mirror facing this wall
+ *  shows the board exactly when it shows the plaster above it: see
+ *  `lib/cut-away-reveal.ts`. */
 function WallSkirting({ wl, runs, wall }: { wl: WallSeg; runs: Array<[number, number]>; wall: number }) {
   const ref = useRef<Group>(null);
+  // What the main camera decided this frame, for a mirror's pass to hand back.
+  const shown = useRef(true);
+  const wallNow = useRef(wl);
+  wallNow.current = wl;
+  useEffect(
+    () =>
+      registerCutAwayHider({
+        seenFrom: (view) => {
+          const g = ref.current;
+          if (!g) return;
+          const w = wallNow.current;
+          g.visible = !cutInPass(view, !shown.current, [w.x, 0, w.z], w.yaw, (eye) => cutAwayWithWall(eye, [w.x, 0, w.z], w.yaw, 0));
+        },
+      }),
+    [],
+  );
   useFrame(({ camera }) => {
     const g = ref.current;
     if (!g) return;
     g.visible = !cutAwayWithWall([camera.position.x, camera.position.y, camera.position.z], [wl.x, 0, wl.z], wl.yaw, 0);
+    shown.current = g.visible;
   });
   return (
     <group ref={ref}>

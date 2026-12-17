@@ -2719,8 +2719,15 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   and frees its target on unmount. Not drei's `MeshReflectorMaterial`: that renders every
   frame regardless of visibility and never disposes its targets. An oval's pane is the
   circle inscribed in the glass disc's 28-gon (`DISC_SEGMENTS`). On Fast the tinted glass
-  is the mirror. The reflection shows the room as the scene holds it, so a wall the
-  dollhouse view has cut away reads as missing in a mirror facing it.
+  is the mirror. The cut-away is asked again from the mirror's own eye: the Reflector
+  draws from the camera mirrored through the pane (`mirroredEye`, `lib/mirror.ts`), and
+  the plaster needs nothing — back-face culling asks that eye afresh — but the pieces the
+  cut-away hides by state (`CutAway.tsx`'s colour/depth switch, the skirting's `visible`)
+  register with `lib/cut-away-reveal.ts`, and the pass runs inside `withCutAwaySeenFrom`.
+  So a mirror facing the near wall shows its curtain, while in a corner view the SIDE
+  wall stays cut in the glass as its plaster does — the eye is mirrored across one axis
+  only, and is still outside it. The mirror's OWN wall is exempt — its eye is behind that wall, so asking it would cut a sconce beside the glass that a real mirror shows (`cutInPass`). A stack of passes, so a mirror reflecting a mirror hands
+  back the outer pass's eye. Clicks are untouched.
 - **Glass** (`components/three/GlassMaterial.tsx`) is real transmission on High — the room
   refracted through the pane, its tint an ABSORPTION (`attenuationColor`), never `color`,
   which would tint the whole garden — and the old translucent sheet on Fast. Transmission

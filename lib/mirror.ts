@@ -52,3 +52,18 @@ export function mirrorPane(dimMM: readonly number[], oval: boolean): MirrorPane 
   }
   throw new Error(`a mirror's glass drawn as a ${glass.kind}`);
 }
+
+type Vec3 = readonly [number, number, number];
+
+/** Where three's `Reflector` puts the eye it draws a mirror's reflection from: the
+ *  camera mirrored through the pane's plane (`Reflector.js`, `view.reflect(normal)
+ *  .negate()` plus the pane's position, which is `eye + 2(v·n)n` for `v = pane − eye`).
+ *  `null` when the pane faces away from the camera, which is where the Reflector returns
+ *  without drawing — so nothing has to be prepared for a pass that will not happen. The
+ *  cut-away is re-asked from this eye (`lib/cut-away-reveal.ts`). */
+export function mirroredEye(eye: Vec3, pane: Vec3, normal: Vec3): [number, number, number] | null {
+  const v = [pane[0] - eye[0], pane[1] - eye[1], pane[2] - eye[2]];
+  const d = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
+  if (d > 0) return null;
+  return [eye[0] + 2 * d * normal[0], eye[1] + 2 * d * normal[1], eye[2] + 2 * d * normal[2]];
+}
