@@ -29,20 +29,37 @@ const NORMAL_SCALE_VELVET = new Vector2(0.5, 0.5);
 const NORMAL_SCALE_BOUCLE = new Vector2(0.7, 0.7);
 
 // Tuned-hybrid: matte-leaning. Metals are brushed (not mirror), gloss is gentle.
+//
+// `envMapIntensity` is per surface, and it scales with how glossy the surface is. Every
+// material used to sit at a flat 0.5 (`Box.tsx`'s default, still the fallback for a part
+// with no preset), which halved the studio environment's reflection on exactly the
+// surfaces that live by it: satin wood, metal, glaze and glass had nothing to shine with,
+// while cloth — which scatters too broadly to show a reflection — lost nothing. So matte
+// surfaces keep 0.5 and the reflection rises as roughness falls. Matte wood — most of a
+// room's casework — stays at 0.5 on purpose: the lighting moods' `envMul` was calibrated
+// against 0.5 everywhere (`lib/lighting-moods.ts`), and lifting the surface that fills
+// the room would brighten every evening back toward the lit amber room that fixed.
 export const SURFACE = {
   /** Matte solid wood / MDF — most casework, tabletops, frames. */
   wood: {
-    roughness: 0.7,
+    roughness: 0.72,
     metalness: 0.0,
+    envMapIntensity: 0.5,
     get map(): Texture { return woodMaps().map; },
     get normalMap(): Texture { return woodMaps().normalMap; },
     get roughnessMap(): Texture { return woodMaps().roughnessMap; },
     normalScale: NORMAL_SCALE_WOOD,
   },
-  /** Oiled / satin wood — slightly glossier. */
+  /** Lacquered / satin wood — worktops and tabletops. The clearcoat is a thin glossy
+   *  layer over a still-matte base, which is what a finished top actually is: the window
+   *  shows in it at a glancing angle while the grain stays visible underneath. Physical
+   *  only — see PHYSICAL_SURFACES. */
   woodSatin: {
-    roughness: 0.58,
+    roughness: 0.6,
     metalness: 0.0,
+    envMapIntensity: 0.65,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.35,
     get map(): Texture { return woodMaps().map; },
     get normalMap(): Texture { return woodMaps().normalMap; },
     get roughnessMap(): Texture { return woodMaps().roughnessMap; },
@@ -52,6 +69,7 @@ export const SURFACE = {
   metal: {
     roughness: 0.52,
     metalness: 0.55,
+    envMapIntensity: 0.9,
     get map(): Texture { return metalMaps().map; },
     get normalMap(): Texture { return metalMaps().normalMap; },
     get roughnessMap(): Texture { return metalMaps().roughnessMap; },
@@ -61,6 +79,7 @@ export const SURFACE = {
   metalDark: {
     roughness: 0.6,
     metalness: 0.45,
+    envMapIntensity: 0.7,
     get map(): Texture { return metalMaps().map; },
     get normalMap(): Texture { return metalMaps().normalMap; },
     get roughnessMap(): Texture { return metalMaps().roughnessMap; },
@@ -79,6 +98,7 @@ export const SURFACE = {
   fabric: {
     roughness: 0.97,
     metalness: 0.0,
+    envMapIntensity: 0.5,
     sheen: 1,
     sheenRoughness: 0.85,
     // Slightly warm rather than pure white, so the rim reads as fibre rather than
@@ -138,22 +158,30 @@ export const SURFACE = {
     normalScale: NORMAL_SCALE_BOUCLE,
   },
   /** Painted plastic / appliance shell. */
-  plastic: { roughness: 0.55, metalness: 0.0 },
+  plastic: { roughness: 0.55, metalness: 0.0, envMapIntensity: 0.6 },
   /** Glazed ceramic / pot. */
-  ceramic: { roughness: 0.45, metalness: 0.0 },
+  ceramic: { roughness: 0.45, metalness: 0.0, envMapIntensity: 0.8 },
   /** Foliage — leaves. */
-  foliage: { roughness: 0.85, metalness: 0.0 },
+  foliage: { roughness: 0.85, metalness: 0.0, envMapIntensity: 0.5 },
   /** Glass — table tops, panes (cheap: no transmission, just gloss). */
-  glass: { roughness: 0.18, metalness: 0.0 },
+  glass: { roughness: 0.18, metalness: 0.0, envMapIntensity: 1.0 },
 };
 
 export type SurfaceKey = keyof typeof SURFACE;
 
-/** Surfaces whose preset uses a property only `meshPhysicalMaterial` implements.
- *
- *  A renderer spreading one of these onto a `<meshStandardMaterial>` does not
- *  fail — three drops the unknown properties silently, and the surface renders
- *  looking exactly as flat as it did before, which is the kind of change that
- *  gets written twice because the first time left no trace. Anything listed here
- *  must be spread onto `<meshPhysicalMaterial>`. */
-export const PHYSICAL_SURFACES: readonly SurfaceKey[] = ['fabric', 'velvet', 'boucle'];
+/** Material properties only `meshPhysicalMaterial` implements. `meshStandardMaterial`
+ *  does not fail on them — three drops them silently, and the surface renders exactly as
+ *  flat as before, which is the kind of change that gets written twice because the first
+ *  time left no trace. Lamp shades and curtains lost their sheen that way. */
+export const PHYSICAL_PROPS = ['sheen', 'clearcoat', 'transmission', 'iridescence'] as const;
+
+/** Does this set of material props need `meshPhysicalMaterial`? `in` does not run the
+ *  presets' texture getters, so this is safe during SSR. */
+export function needsPhysical(props: object | undefined): boolean {
+  return !!props && PHYSICAL_PROPS.some((k) => k in props);
+}
+
+/** Surfaces whose preset uses a physical-only property, DERIVED from the presets rather
+ *  than kept by hand: a hand-kept list is how a satin finish with a clearcoat could be
+ *  added and drawn without one. Anything listed here must reach `<meshPhysicalMaterial>`. */
+export const PHYSICAL_SURFACES: readonly SurfaceKey[] = (Object.keys(SURFACE) as SurfaceKey[]).filter((k) => needsPhysical(SURFACE[k]));

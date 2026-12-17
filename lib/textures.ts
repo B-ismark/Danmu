@@ -47,6 +47,7 @@
 import type { FloorKind, Grout } from './floor-finish';
 import type { WallKind } from './wall-finish';
 import { DataTexture, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, RGBAFormat, UnsignedByteType, type Texture } from 'three';
+import { clothAt, patternBytes, rugAt, type ClothPattern, type RugPattern } from './cloth-pattern';
 
 // ─── Pure fields ─────────────────────────────────────────────────────────────
 
@@ -845,3 +846,70 @@ export function wallFinishMaps(kind: WallKind, grout: Grout): SurfaceMaps {
 export const velvetMaps = memo(() => velvetFields());
 export const boucleMaps = memo(() => boucleFields());
 export const paintedWoodMaps = memo(() => paintedWoodFields());
+
+// ─── Woven patterns: a garment's stripes, a rug's border ─────────────────────
+//
+// Grey modulation over the piece's own colour (`lib/cloth-pattern.ts`), like the tone maps
+// above, and like them a multiply that leaves a recolour intact. The bytes are LINEAR
+// shares of the colour, so the texture says `NoColorSpace` and the GPU reads them as
+// written: `PATTERN_DEPTH` 0.62 is 62% of the chosen colour, not an sRGB code that decodes
+// darker. Small enough to build inline — a 128-texel tile for cloth (a shirt's hairline stripe
+// is a texel or two wide at that), 256 for a whole rug.
+
+const CLOTH_TILE = 128;
+const RUG_TILE = 256;
+
+function patternTexture(bytes: Uint8Array, size: number): DataTexture {
+  const t = new DataTexture(bytes, size, size, RGBAFormat, UnsignedByteType);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.colorSpace = NoColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Tiles of each cloth pattern per METRE of cloth: soft-goods lays its UVs out by arc
+ *  length in metres (`lib/soft-goods.ts`), so a stripe is the same width on a shirt as on
+ *  a coat. Equal on both axes, so a check stays square. */
+export const CLOTH_REPEAT: Readonly<Record<ClothPattern, readonly [number, number]>> = {
+  // ~17 cm: the heather's mottle comes out a couple of centimetres across, its slubs a few
+  // millimetres — a weave, not a stain
+  plain: [6, 6],
+  // ~5.5 cm between bengal stripes, ~1.2 cm wide
+  stripe: [9, 9],
+  // a fine line every ~4 cm, as a suit or an office shirt's is
+  pinstripe: [6, 6],
+  // ~4.8 cm checks: larger than a shirt's real gingham, which at a pace's distance blurs
+  // to a flat mid-tone, and no bigger than a picnic check
+  gingham: [7, 7],
+  twill: [10, 10],
+  // chevrons ~1.6 cm across
+  herringbone: [8, 8],
+};
+const clothCache: Partial<Record<ClothPattern, DataTexture>> = {};
+const rugCache = new Map<string, DataTexture>();
+
+export function clothMap(kind: ClothPattern): DataTexture {
+  let tex = clothCache[kind];
+  if (!tex) {
+    tex = patternTexture(patternBytes((u, v) => clothAt(kind, u, v), CLOTH_TILE), CLOTH_TILE);
+    tex.repeat.set(...CLOTH_REPEAT[kind]);
+    clothCache[kind] = tex;
+  }
+  return tex;
+}
+
+/** A rug's woven top, `u` across its width and `v` along its length. Cached per pattern
+ *  and per aspect, rounded to a tenth, so rugs of one shape share a texture. */
+export function rugMap(kind: RugPattern, aspect = 1): DataTexture {
+  const a = Math.max(1, Math.round(aspect * 10) / 10);
+  const key = `${kind}:${a}`;
+  let tex = rugCache.get(key);
+  if (!tex) {
+    tex = patternTexture(patternBytes((u, v) => rugAt(kind, u, v, a), RUG_TILE), RUG_TILE);
+    rugCache.set(key, tex);
+  }
+  return tex;
+}

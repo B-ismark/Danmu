@@ -25,7 +25,7 @@ import { RoundedBox } from '@react-three/drei';
 import type { ThreeElements } from '@react-three/fiber';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, Float32BufferAttribute, Matrix4, Quaternion, Vector3, type InstancedMesh, type Mesh } from 'three';
-import { PHYSICAL_SURFACES, SURFACE, type SurfaceKey } from './materials';
+import { needsPhysical, PHYSICAL_SURFACES, SURFACE, type SurfaceKey } from './materials';
 import { finishedPreset, finishedSurface, usePartFinish } from './part-finish';
 import { Edges } from './strokes';
 import { DETAIL } from '@/lib/scene-palette';
@@ -199,16 +199,17 @@ type InstancedProps = {
   /** shared albedo. Pass '#ffffff' when items carry their own colour. */
   color: string;
   /** extra material props — normally a SURFACE preset from ./materials. A preset
-   *  carrying `sheen` (cloth) gets `meshPhysicalMaterial`, which is the only one of
-   *  the two that implements it: the curtains were handed `SURFACE.fabric` on a
+   *  carrying a physical-only property (`needsPhysical`: cloth's `sheen`, a satin
+   *  top's `clearcoat`) gets `meshPhysicalMaterial`, the only one of the two that
+   *  implements them: the curtains were handed `SURFACE.fabric` on a
    *  standard material for as long as they existed, and three dropped the sheen
    *  without a word — the most visible cloth in a room, drawn as painted card. */
   surface?: Omit<ThreeElements['meshPhysicalMaterial'], 'color'>;
 };
 
-function InstanceMaterial({ surface: asked, ...base }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: InstancedProps['surface'] }) {
+export function InstanceMaterial({ surface: asked, ...base }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: InstancedProps['surface'] }) {
   const surface = finishedPreset(asked, usePartFinish()) as InstancedProps['surface'];
-  return surface && 'sheen' in surface ? (
+  return needsPhysical(surface) ? (
     <meshPhysicalMaterial {...base} {...surface} />
   ) : (
     <meshStandardMaterial {...(base as ThreeElements['meshStandardMaterial'])} {...(surface as ThreeElements['meshStandardMaterial'])} />
@@ -303,7 +304,7 @@ export function StemInstances({ items, wood, green, noPick }: { items: readonly 
 // through, so `SoftMesh` owns its geometry and disposes it when the mesh changes —
 // sharing a cache there would keep the GPU buffers of every size a drag went by.
 
-function geometryOf(mesh: SoftMeshData): BufferGeometry {
+export function geometryOf(mesh: SoftMeshData): BufferGeometry {
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute([...mesh.positions], 3));
   g.setAttribute('uv', new Float32BufferAttribute([...mesh.uvs], 2));
@@ -356,18 +357,22 @@ export function SoftMesh({
   surface,
   position = [0, 0, 0],
   doubleSide,
+  material,
 }: {
   mesh: SoftMeshData;
   color: string;
   surface?: InstancedProps['surface'];
   position?: [number, number, number];
   doubleSide?: boolean;
+  /** A material element in place of the default one, for a cloth whose look reads the
+   *  room (a curtain glowing with the daylight behind it). */
+  material?: ReactNode;
 }) {
   const geometry = useMemo(() => geometryOf(mesh), [mesh]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <mesh geometry={geometry} position={position} castShadow receiveShadow>
-      <InstanceMaterial color={color} envMapIntensity={0.5} side={doubleSide ? DoubleSide : undefined} surface={surface} />
+      {material ?? <InstanceMaterial color={color} envMapIntensity={0.5} side={doubleSide ? DoubleSide : undefined} surface={surface} />}
     </mesh>
   );
 }

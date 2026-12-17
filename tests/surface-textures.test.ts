@@ -215,7 +215,7 @@ describe('materials carry the whole set', () => {
 describe('cloth has somewhere for a texture to land', () => {
   const meshes: Array<[string, SoftMeshData]> = [
     ...Object.entries(CUSHION_MESH).map(([k, m]) => [`cushion ${k}`, m] as [string, SoftMeshData]),
-    ...Object.entries(GARMENT_MESH).map(([k, m]) => [`garment ${k}`, m] as [string, SoftMeshData]),
+    ...Object.entries(GARMENT_MESH).flatMap(([k, ms]) => ms.map((m, v) => [`garment ${k} drape ${v}`, m] as [string, SoftMeshData])),
     ...Object.entries(SHOE_UPPER_MESH).map(([k, m]) => [`shoe upper ${k}`, m] as [string, SoftMeshData]),
     ...Object.entries(SHOE_LINING_MESH).map(([k, m]) => [`shoe lining ${k}`, m] as [string, SoftMeshData]),
     ['shoe sole', SHOE_SOLE_MESH],
@@ -234,10 +234,11 @@ describe('cloth has somewhere for a texture to land', () => {
   }
 
   it('lays a curtain out by distance over the cloth, so its pleats do not shrink the weave', () => {
-    // 1.4 m wide, gathered into waves: the cloth across it is LONGER than 1.4 m.
+    // 1.4 m wide, so it hangs as a pair of ~0.7 m panels, each gathered into folds: the
+    // cloth across a panel is LONGER than the panel. Each sheet's U starts at its own edge.
     const m = curtainCloth([1400, 120, 2400], 8);
     const us = m.uvs.filter((_, i) => i % 2 === 0);
-    expect(Math.max(...us)).toBeGreaterThan(1.4);
+    expect(Math.max(...us)).toBeGreaterThan(0.7 * 1.15);
   });
 
   it('is uploaded with the geometry, not merely built', () => {

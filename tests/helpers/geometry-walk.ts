@@ -79,10 +79,15 @@ export type WalkReport = {
 
 /** Wrappers that animate their children without displacing them at rest.
  *  Descend into `children`; do not call, because they use `useFrame`. */
-const ANIMATION_WRAPPERS = new Set(['Sway', 'Spin']);
+const ANIMATION_WRAPPERS = new Set(['Sway', 'Spin', 'Billow']);
 
-/** Renders no geometry — lights only. Declared rather than skipped by accident. */
-const NO_GEOMETRY = new Set(['PartLight']);
+/** Renders no geometry — a light, or a material component that picks which material to
+ *  draw (and may read the store, so must not be called here). Declared rather than
+ *  skipped by accident. `MirrorGlass` is a reflecting pane laid on the glass a mirror
+ *  form already draws, and it reads the store. It adds no volume, with one exception
+ *  `tests/mirror.test.ts` pins: an oval's glass is its front face, so its pane is
+ *  `PANE_LIFT_M` (half a millimetre) proud of the stored depth. */
+const NO_GEOMETRY = new Set(['PartLight', 'GlassMaterial', 'MirrorGlass']);
 
 /** Components that ARE a material — no geometry, but the surface they name is recorded.
  *  `FinishMaterial` reads the piece's finish from context, so it cannot be called. */

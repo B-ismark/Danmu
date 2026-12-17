@@ -2686,6 +2686,66 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   drops it silently on a standard one — `tests/sheen-material.test.ts` holds the
   hand-written materials to that. Lamp shades glow with the bulb inside them
   (`shadeGlow` in `lib/light-units.ts`).
+- **Woven patterns** on soft goods (`lib/cloth-pattern.ts`, `clothMap` / `rugMap` in
+  `lib/textures.ts`) ride on the finishes system's textures: a garment's weave — plain,
+  bengal stripe, pinstripe, gingham, twill or herringbone — is a grey modulation over its
+  colour, tiled per METRE because soft-goods lays its UVs by arc length, so a stripe is the
+  same width on a shirt as on a coat. Every weave carries the yarn's own `heather` (a soft
+  mottle and slubs along the weft, `HEATHER_DEPTH`), so even a plain shirt is not a flat
+  panel, and a garment's figure goes no darker than `CLOTH_DEPTH` (0.8): shirting is two
+  yarns close in tone, and the rug's 0.62 drew every striped shirt as a barcode. A rug's border,
+  lattice or kilim bands are drawn on its own 0–1 top, sized to the rug's aspect so the
+  border is as wide along the sides as across the ends.
+- **Physical-only presets** (`sheen`, `clearcoat`, …) are listed by `PHYSICAL_SURFACES`,
+  which is DERIVED from the presets in `materials.ts` rather than kept by hand — the satin
+  wood's clearcoat put `woodSatin` on it beside the cloths. `Box`, `InstanceMaterial`
+  and `FinishMaterial` all read it, finished or not, so a satin top's round legs keep
+  their clearcoat.
+- **Curtains** hang from rings on the rod: drawn, a pair of panels once 1 m wide, folds of
+  uneven width and depth with a ring where each crosses the rod's line; open (main's
+  `curtainOpen`), the cloth and its rings are gathered into a tied-back stack at each end.
+  An open curtain covers no window, for the glass and the glow below alike.
+- **Garments** hang with volume: 40–95 mm front to back (`clothesRail`), a body lens with
+  sleeves as tubes standing proud beside it (`garmentLens`, `sleeveTube`), a soft valley
+  where a sleeve meets the body (`SLEEVE_CREASE`), and folds that are shallow at the
+  shoulders and open toward the hem, built from three seeded ridges at uneven spacing
+  (`garmentFold`). Each kind is built in `DRAPE_VARIANTS` drapes, picked per garment by
+  seed, so neighbours on a rail never repeat the same ridges; the rail groups its garments
+  by kind, weave and drape in one pass, one instanced batch per group present.
+- **Mirrors** reflect the room on High (`components/three/MirrorGlass.tsx`): a pane laid
+  `PANE_LIFT_M` in front of the glass (`lib/mirror.ts`, read off the same form that draws
+  the glass) using three's `Reflector`, which renders the mirrored view only for a mirror
+  three is about to draw — out of view it is culled, seen from behind it returns early —
+  and frees its target on unmount. Not drei's `MeshReflectorMaterial`: that renders every
+  frame regardless of visibility and never disposes its targets. An oval's pane is the
+  circle inscribed in the glass disc's 28-gon (`DISC_SEGMENTS`). On Fast the tinted glass
+  is the mirror. The reflection shows the room as the scene holds it, so a wall the
+  dollhouse view has cut away reads as missing in a mirror facing it.
+- **Glass** (`components/three/GlassMaterial.tsx`) is real transmission on High — the room
+  refracted through the pane, its tint an ABSORPTION (`attenuationColor`), never `color`,
+  which would tint the whole garden — and the old translucent sheet on Fast. Transmission
+  costs one extra pass of the opaque scene per frame, run at half resolution
+  (`transmissionResolutionScale`), and only while a transmissive pane is drawn. **A pane
+  wholly behind a closed curtain draws the cheap sheet** (`lib/curtain-cover.ts`,
+  `useWindowHidden`), so a fully curtained room pays no transmission pass at all. The test
+  is strict on purpose — every sample of the glass covered, the curtain within 0.15 m of
+  it, and the sight line past its edges accounted for — because drawing VISIBLE glass as
+  the sheet is the worse mistake. Hidden curtains (`useStudio.hidden`) cover nothing. The
+  same geometry answers the other way round: a curtain with daylight behind it glows a
+  little (`curtainGlow`, `useCurtainBacklit`). Both hooks compute inside the store
+  selector against a one-entry memo, so a pane re-renders only when its own answer flips.
+- **Sets vary per piece, around their colour** (`lib/vary.ts`): every draw is
+  `softHash(id, salt)`, so a room looks the same after a reload and a new draw never shifts
+  an old one, and lightness offsets of a few percent keep each palette tone itself.
+  Books (`lib/shelf-books.ts`) are boards, a spine and a set-back page block, of varied
+  thickness, height and depth, with gilt or black bands, a leaning book or a short stack
+  per shelf. Shoes (`shoePose`, `shoeTrim` in `lib/soft-goods.ts`) stand toes-out in
+  pairs with a toe spring, a midsole and, on trainers, laces and a tongue held inside the
+  box. Clothes take sleeves, a crease and a woven pattern, and a rug a border, lattice or
+  bands with a fringe inside its declared length (`lib/cloth-pattern.ts` — grey
+  modulations again, tiled by `clothMap` / `rugMap`). Curtains hang in folds from rings on
+  the rod (`curtainCloth`, `curtainRings`). Not drawn, deliberately: a curtain lining,
+  which nothing in the room can see.
 - **Ground shadows** (`GroundShadows` in `Room.tsx`) are a drei `ContactShadows`
   bake, not a per-frame render — the scene is drawn into a depth target and
   blurred, which is far too expensive to repeat at 60fps for a room that is
@@ -2705,8 +2765,31 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   which puts it on `STROKE_LAYER`: the main camera sees that layer, the bake's
   camera does not. `tests/strokes.test.tsx` fails on a drei stroke imported
   anywhere else.
-- **Idle micro-motion** (`Motion.tsx`): fan spins, plant sways. The ceiling light is
-  flush to the slab and does not swing.
+- **Idle motion** (`Motion.tsx`, arithmetic in `lib/ambient.ts`). The only things that
+  move on their own: a fan spins; a plant sways and shivers; a curtain lifts off its window;
+  dust hangs in a sunbeam; after dark a candle flickers. Everything the air moves reads one
+  shared breeze (`gust`: a slow swell, squared toward long lulls), so a plant and the
+  curtain beside it stir together. The ceiling light is flush to the slab and does not swing.
+  · **Every one of them keeps the canvas drawing** (`frameloop="demand"` needs a shared
+    60 Hz ask, `useMotionTick`), so each is gated as narrowly as it can be. **View → Display
+    → Gentle motion** (`useStudio.ambient`, persisted, on by default) stills all of them,
+    and prefers-reduced-motion stills them whatever it says — one answer, `useStill`, so the
+    switch cannot miss one; stilled, a group goes back to rest and the canvas goes idle. A
+    hidden tab asks for no frames.
+  · **A curtain** (`Billow`) turns about its rod's line by `curtainLift`, which is ONE-SIDED
+    and negative: cloth against a window can lift into the room and can never swing back
+    through the glass (turning about +X by a positive angle sends the hem to −Z). It stirs
+    only on High and only while backlit — over a window, by day — because curtains are in
+    most furnished rooms and an ungated one kept every such room drawing day and night.
+  · **Dust** (`components/three/SunMotes.tsx`) is a few dozen additive points per window,
+    on High, while the key light is the sun, through every visible, uncurtained window the
+    sun shines in through (`beamDirection`). The beam runs from the glass to the floor, the
+    room's outline (`exitDistance` against the footprint polygon, so a low sun's dust never
+    hangs outside a wall the cutaway hides) or 3 m. A mote wanders and slowly sinks, fading
+    out at the bottom and in at the top so the wrap never pops. It does not cast, write
+    depth or take clicks.
+  · **Not built, deliberately: a slow camera drift.** It fights the orbit controls the
+    moment someone reaches for them.
 
 ### Studio chrome — where a control lives
 

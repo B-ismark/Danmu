@@ -90,7 +90,7 @@ export const WOOD_SHAPES: ReadonlySet<Shape> = new Set<Shape>([
 ]);
 export const FABRIC_SHAPES: ReadonlySet<Shape> = new Set<Shape>([
   'bed-double', 'bed-single', 'chair-armchair', 'chair-dining', 'chair-office',
-  'clothes-rack', 'curtain', 'lamp-floor', 'lamp-table', 'ottoman', 'screen',
+  'clothes-rack', 'curtain', 'lamp-floor', 'lamp-table', 'ottoman', 'rug', 'screen',
   'seat-pad', 'sofa',
 ]);
 

@@ -608,32 +608,128 @@ const GARMENT_OUTLINE: Readonly<Record<GarmentKind, ReadonlyArray<readonly [numb
   dress: [[0, 0.17], [0.1, 0.3], [0.32, 0.25], [1, 0.5]],
   coat: [[0, 0.14], [0.1, 0.5], [0.62, 0.5], [0.7, 0.46], [1, 0.47]],
 };
-/** How many folds run down each kind, and how deep they are as a share of its thickness. */
+/** How many folds run down each kind, and how deep they are as a share of its thickness.
+ *  `n` is the typical count across the width; each drape variant draws its own folds
+ *  around it, so no two garments on a rail repeat the same ridges. */
 const GARMENT_FOLDS: Readonly<Record<GarmentKind, { n: number; amp: number }>> = {
-  shirt: { n: 3, amp: 0.16 },
-  trousers: { n: 2, amp: 0.12 },
-  dress: { n: 5, amp: 0.2 },
-  coat: { n: 3, amp: 0.12 },
+  shirt: { n: 3, amp: 0.3 },
+  trousers: { n: 2, amp: 0.24 },
+  dress: { n: 5, amp: 0.38 },
+  coat: { n: 3, amp: 0.22 },
 };
 
 export function garmentHalfWidth(kind: GarmentKind, t: number): number {
   return keyed(GARMENT_OUTLINE[kind], t);
 }
 
-function buildGarment(kind: GarmentKind): SoftMeshData {
-  const { n, amp } = GARMENT_FOLDS[kind];
-  const across = even(-1, 1, 16);
-  const down = even(0, 1, 26);
+/** Where a shirt's or a coat's sleeves hang beside its body: the run of the drop they cover
+ *  and where across the width they meet the body, as a share of the half-width. */
+export const SLEEVES: Partial<Record<GarmentKind, { from: number; to: number; seam: number }>> = {
+  shirt: { from: 0.12, to: 0.48, seam: 0.76 },
+  coat: { from: 0.1, to: 0.62, seam: 0.8 },
+};
+
+/** The deepest a sleeve's crease goes, as a share of the garment's thickness, and how wide
+ *  it is across the width. A sleeve hangs AGAINST the body, so the line between them is a
+ *  soft valley a finger wide, not a cut: the first version was 0.6 deep and 0.05 wide,
+ *  which drew a hard dark rule down both sides of every shirt. */
+export const SLEEVE_CREASE = 0.32;
+const SLEEVE_CREASE_WIDTH = 0.1;
+
+/** How deep the crease is, as a share of the garment's thickness, between a sleeve and the
+ *  body it hangs against at `s` across (-1 to 1) and `t` down: the line that makes a
+ *  sleeve read as a sleeve rather than a wider body. Nothing outside the sleeves' run. */
+export function sleeveCrease(kind: GarmentKind, s: number, t: number): number {
+  const sl = SLEEVES[kind];
+  if (!sl) return 0;
+  const run = smooth(clamp01((t - sl.from) / 0.06)) * smooth(clamp01((sl.to - t) / 0.06));
+  return SLEEVE_CREASE * run * Math.exp(-(((Math.abs(s) - sl.seam) / SLEEVE_CREASE_WIDTH) ** 2));
+}
+
+/** The most a sleeve's tube lifts the garment's thickness above the body's lens, which is
+ *  1 at the centre; the lens is scaled down by it so the garment still fits its box. */
+export const SLEEVE_TUBE_MAX = 1.08;
+
+/** How thick a sleeve holds the cloth at `s` across and `t` down, on the body lens's scale:
+ *  a round tube centred halfway between the seam and the edge, as tall as the sleeve's run.
+ *  0 where there is no sleeve. */
+export function sleeveTube(kind: GarmentKind, s: number, t: number): number {
+  const sl = SLEEVES[kind];
+  if (!sl) return 0;
+  const run = smooth(clamp01((t - sl.from) / 0.05)) * smooth(clamp01((sl.to - t) / 0.05));
+  const half = (1 - sl.seam) / 2;
+  const off = (Math.abs(s) - (sl.seam + half)) / (half * 1.1);
+  return run * SLEEVE_TUBE_MAX * Math.sqrt(Math.max(0, 1 - off * off));
+}
+
+/** How many drapes each kind is built in. A rail picks one per garment by seed, so
+ *  neighbours hang differently while a rail of any length still draws in a few batches. */
+export const DRAPE_VARIANTS = 3;
+
+/** One fold of a hanging garment: a ridge across the width, `f` ridges to the width,
+ *  at phase `phase`, drifting `lean` of a ridge sideways from shoulder to hem. */
+type Fold = { f: number; phase: number; amp: number; lean: number };
+
+/** The folds of one drape: two to three ridges at irregular spacing and depth around the
+ *  kind's `n`. Real cloth on a hanger falls in pipe folds from the hanger's two ends,
+ *  uneven, and opening out toward the hem; a single sine at one spacing is the ruled
+ *  corduroy look this replaced. Deterministic per kind and variant. */
+export function garmentFolds(kind: GarmentKind, variant: number): Fold[] {
+  const { n } = GARMENT_FOLDS[kind];
+  const r = (salt: string) => softHash(`${kind}:${variant}`, salt);
+  const folds: Fold[] = [
+    // the main folds, near the kind's own count
+    { f: n * (0.8 + 0.4 * r('f0')), phase: 2 * Math.PI * r('p0'), amp: 0.62, lean: 0.5 * (r('l0') - 0.5) },
+    // a broader, shallower swing of the whole panel
+    { f: Math.max(1, n * 0.5) * (0.8 + 0.4 * r('f1')), phase: 2 * Math.PI * r('p1'), amp: 0.28, lean: 0.4 * (r('l1') - 0.5) },
+    // and a finer ripple, mostly near the hem
+    { f: n * (1.7 + 0.6 * r('f2')), phase: 2 * Math.PI * r('p2'), amp: 0.16, lean: 0.8 * (r('l2') - 0.5) },
+  ];
+  return folds;
+}
+
+/** The fold offset, as a share of the garment's thickness, at `s` across (-1 to 1) and `t`
+ *  down: nothing at the shoulders, where the hanger holds the cloth flat, growing to the
+ *  hem, where it hangs free. Bounded by `amp` by construction (the fold amplitudes sum to
+ *  at most 1.06, scaled by `amp / 1.06`). */
+export function garmentFold(kind: GarmentKind, variant: number, s: number, t: number): number {
+  const { amp } = GARMENT_FOLDS[kind];
+  const grow = 0.2 + 0.8 * smooth(t / 0.7);
+  let sum = 0;
+  for (const fold of garmentFolds(kind, variant)) {
+    const ripple = fold.amp < 0.2 ? smooth(t / 0.9) : 1;
+    sum += fold.amp * ripple * Math.sin(Math.PI * fold.f * (s + 1) + fold.phase + 2 * Math.PI * fold.lean * t);
+  }
+  return 0.5 * amp * grow * (sum / 1.06);
+}
+
+/** Half the garment's thickness at `s` across and `t` down, as a share of its box, before
+ *  the folds move it. It grows from nothing at the fold over the hanger, so the top is
+ *  closed; a sleeve is a tube hanging beside the body, so outside its seam the cloth stands
+ *  proud rather than thinning to the edge. At most `0.5 × (1 − amp)`, which with the folds'
+ *  `0.5 × amp` keeps every garment inside its box. */
+export function garmentLens(kind: GarmentKind, s: number, t: number): number {
+  const { amp } = GARMENT_FOLDS[kind];
+  const body = Math.sqrt(Math.max(0, 1 - s * s));
+  return ((0.5 * (1 - amp)) / SLEEVE_TUBE_MAX) * Math.max(body, sleeveTube(kind, s, t)) * Math.sqrt(smooth(t / 0.14)) * (1 - sleeveCrease(kind, s, t));
+}
+
+function buildGarment(kind: GarmentKind, variant: number): SoftMeshData {
+  const { amp } = GARMENT_FOLDS[kind];
+  const across = even(-1, 1, 24);
+  const down = even(0, 1, 30);
   const b = new Builder();
   for (const sign of [1, -1] as const) {
     b.grid(
       across,
       down,
       (s, t) => {
-        // Thickness grows from nothing at the fold over the hanger, so the top is closed.
-        const lens = 0.5 * (1 - amp) * Math.sqrt(Math.max(0, 1 - s * s)) * Math.sqrt(smooth(t / 0.14));
-        const fold = 0.5 * amp * (0.35 + 0.65 * t) * Math.sin(Math.PI * n * (s + 1) * 0.5 + 0.4 * n);
-        return [sign * lens + fold, 0.5 - t, s * garmentHalfWidth(kind, t)];
+        const lens = garmentLens(kind, s, t);
+        const fold = garmentFold(kind, variant, s, t);
+        // The folds take up cloth: the hem pulls in a little where it folds deepest, so the
+        // outline is not a ruler-straight edge either.
+        const hw = garmentHalfWidth(kind, t) * (1 - 0.06 * smooth(t) * Math.abs(fold) / Math.max(1e-9, 0.5 * amp));
+        return [sign * lens + fold, 0.5 - t, s * hw];
       },
       sign < 0,
     );
@@ -641,12 +737,18 @@ function buildGarment(kind: GarmentKind): SoftMeshData {
   return b.done();
 }
 
-export const GARMENT_MESH: Readonly<Record<GarmentKind, SoftMeshData>> = {
-  shirt: buildGarment('shirt'),
-  trousers: buildGarment('trousers'),
-  dress: buildGarment('dress'),
-  coat: buildGarment('coat'),
+/** Every drape of every kind, indexed `[kind][variant]`. */
+export const GARMENT_MESH: Readonly<Record<GarmentKind, readonly SoftMeshData[]>> = {
+  shirt: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('shirt', v)),
+  trousers: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('trousers', v)),
+  dress: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('dress', v)),
+  coat: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('coat', v)),
 };
+
+/** Which drape a garment hangs in, seeded per garment. */
+export function garmentDrape(seed: string): number {
+  return Math.floor(softHash(seed, 'drape') * DRAPE_VARIANTS) % DRAPE_VARIANTS;
+}
 
 // ─── Shoes ───────────────────────────────────────────────────────────────────
 //
@@ -731,6 +833,13 @@ function buildLining(kind: ShoeKind): SoftMeshData {
   return b.done();
 }
 
+/** How far a sole's tread lifts off the ground toward the toe, as a share of its
+ *  thickness: a worn shoe's toe spring, so the toe does not sit flat as a brick's would. */
+export const TOE_SPRING = 0.5;
+export function toeSpring(u: number): number {
+  return TOE_SPRING * smooth(clamp01((u - 0.78) / 0.22));
+}
+
 function buildSole(): SoftMeshData {
   const us = even(0, 1, 28).map((t) => 0.5 - 0.5 * Math.cos(Math.PI * t));
   const b = new Builder();
@@ -741,7 +850,7 @@ function buildSole(): SoftMeshData {
     [-0.5, 0.5],
     (i, y) => {
       const [x, u] = ring[i];
-      return [x, y, u - 0.5];
+      return [x, y < 0 ? y + toeSpring(u) : y, u - 0.5];
     },
   );
   // Top and bottom: across the outline at each station.
@@ -749,7 +858,7 @@ function buildSole(): SoftMeshData {
     b.grid(
       [-1, 1],
       us,
-      (s, u) => [s * footHalfWidth(u), y, u - 0.5],
+      (s, u) => [s * footHalfWidth(u), y < 0 ? y + toeSpring(u) : y, u - 0.5],
       y < 0,
     );
   }
@@ -768,14 +877,131 @@ export const SHOE_LINING_MESH: Readonly<Record<ShoeKind, SoftMeshData>> = {
 };
 export const SHOE_SOLE_MESH: SoftMeshData = buildSole();
 
+/** A shoe as a rack places it (`shoeRow`'s box), for the helpers below. */
+type PlacedShoe = { tier: number; kind: ShoeKind; side: -1 | 1; pos: V3; size: V3 };
+
+/** The largest a shoe is turned toes-out, radians: its heel swings in by half its length
+ *  times this, which a pair's 12 mm gap has to hold for both shoes. */
+export const SHOE_SPLAY_MAX = 0.035;
+/** The furthest a shoe is set forward or back of its partner. */
+export const SHOE_NUDGE_MAX = 0.006;
+
+/** How a shoe has been set down: turned a little toes-out, and a little forward or back of
+ *  its partner, so a pair is a pair someone put there rather than two parts on a grid.
+ *  Seeded by the rack and the shoe's place on it, so its sole and its upper agree. */
+export function shoePose(rackId: string, b: PlacedShoe): { yaw: number; dz: number } {
+  const key = `${b.tier}:${b.pos[0].toFixed(4)}`;
+  const yaw = b.side * SHOE_SPLAY_MAX * (0.45 + 0.55 * softHash(rackId, `yaw${key}`));
+  const dz = SHOE_NUDGE_MAX * (2 * softHash(rackId, `dz${key}`) - 1);
+  return { yaw, dz };
+}
+
+/** A part of a shoe beyond its sole and upper, in the rack tier's frame. */
+export type ShoeTrim = { pos: V3; size: V3; rot: V3 };
+
+/** Where a trainer's lace bars go along its foot (0 heel, 1 toe): in front of the opening. */
+const LACE_US = [0.45, 0.5, 0.55, 0.6, 0.65];
+
+/** A trainer's laces and tongue, on its upper as `shoePose` sets it down: five bars across
+ *  the vamp in front of the opening, and the tongue standing up out of the opening's front
+ *  edge. Other kinds have none. */
+export function shoeTrim(upper: PlacedShoe, pose: { yaw: number; dz: number }): { laces: ShoeTrim[]; tongue: ShoeTrim[] } {
+  if (upper.kind !== 'trainer') return { laces: [], tongue: [] };
+  const [sx, sy, sz] = upper.size;
+  const c = Math.cos(pose.yaw);
+  const sn = Math.sin(pose.yaw);
+  const at = (lz: number, y: number): V3 => [upper.pos[0] + lz * sn, upper.pos[1] + y, upper.pos[2] + pose.dz + lz * c];
+  const crownY = (u: number) => (-0.5 + upperRise('trainer', Math.PI / 2, u) / UPPER_PEAK.trainer) * sy;
+  const laces = LACE_US.map((u) => ({
+    // on the crown, but never proud of the box the rack gave the shoe
+    pos: at((u - 0.5) * sz, Math.min(crownY(u) + 0.0015, sy / 2 - 0.0015)),
+    size: [footHalfWidth(u) * sx, 0.003, 0.005] as V3,
+    rot: [0, pose.yaw, 0] as V3,
+  }));
+  const { at: open, half } = SHOE_SHAPE.trainer.open;
+  const front = open + half;
+  // from the opening's floor to a little above the collar in front of it
+  const floorY = (-0.5 + SHOE_SHAPE.trainer.open.floor / UPPER_PEAK.trainer) * sy;
+  const tongueH = Math.min(crownY(front) + 0.006, sy / 2) - floorY;
+  const tongue = [{
+    pos: at((front - 0.03 - 0.5) * sz, floorY + tongueH / 2),
+    size: [footHalfWidth(front) * sx * 0.8, tongueH, 0.004] as V3,
+    rot: [0, pose.yaw, 0] as V3,
+  }];
+  return { laces, tongue };
+}
+
 // ─── Curtain ─────────────────────────────────────────────────────────────────
 
-/** A curtain as one cloth hanging from the rod, at its own `dimMM`. DRAWN (the default)
- *  it hangs across the whole rod: one wave per
- *  two pleats of `moduleCount`, gathered tighter at the header and deepening toward the
- *  hem, each wave a little different so the folds do not read as corrugated sheet. Inside
- *  the curtain's depth on both sides of its centre plane. OPEN it is folded up into two
- *  tied-back stacks, one at each end (`buildOpenCurtain`). */
+/** Air between the two panels of a pair, where they meet at the middle. */
+export const CURTAIN_PAIR_GAP = 0.008;
+/** A curtain this wide or wider hangs as a pair of panels drawn to meet in the middle. */
+export const CURTAIN_PAIR_MIN_M = 1.0;
+/** A curtain ring's radius, round the rod's centre line: its foot is where the cloth starts. */
+export const CURTAIN_RING_R = 0.026;
+/** The header: the top band where the cloth is gathered onto the rings. */
+const HEADER_M = 0.09;
+/** How far below the rod's top the cloth starts, which is where the rings hold it. */
+export const CURTAIN_TOP_DROP = 0.04;
+
+export type CurtainPanel = {
+  /** The panel's two edges. */
+  x0: number;
+  x1: number;
+  /** Where each fold starts and ends across the panel, ascending, `x0` to `x1`: one fold
+   *  (a crest toward the room and one toward the wall) between each pair. */
+  folds: number[];
+  /** Each fold's depth, as a share of the deepest. */
+  depth: number[];
+};
+
+/** How a drawn curtain hangs: one panel, or a pair drawn to meet in the middle once it is
+ *  wide enough, each with its folds of uneven width and depth. A fold per two pleats of
+ *  `moduleCount`, shared between the panels. Seeded by its size, so a curtain keeps its
+ *  folds while nothing about it changes. */
+export function curtainPanels(dimMM: readonly number[], pleats: number): CurtainPanel[] {
+  const w = dimMM[0] / 1000;
+  const pair = w >= CURTAIN_PAIR_MIN_M;
+  const spans: [number, number][] = pair
+    ? [[-w / 2, -CURTAIN_PAIR_GAP / 2], [CURTAIN_PAIR_GAP / 2, w / 2]]
+    : [[-w / 2, w / 2]];
+  const totalFolds = Math.max(spans.length, Math.round(Math.max(1, pleats) / 2));
+  const seed = dimMM.join('x');
+  return spans.map(([x0, x1], p) => {
+    const k = Math.max(1, Math.round(totalFolds / spans.length));
+    const weights = Array.from({ length: k }, (_, i) => 1 + 0.5 * (softHash(seed, `fw${p}:${i}`) - 0.5));
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const folds = [x0];
+    for (const wt of weights) folds.push(folds[folds.length - 1] + ((x1 - x0) * wt) / sum);
+    folds[k] = x1;
+    const raw = Array.from({ length: k }, (_, i) => 0.72 + 0.28 * softHash(seed, `fd${p}:${i}`));
+    // the deepest fold reaches the curtain's full depth; the rest are shallower
+    const deepest = Math.max(...raw);
+    const depth = raw.map((v) => v / deepest);
+    return { x0, x1, folds, depth };
+  });
+}
+
+/** Where the rings sit on the rod. Drawn: one at each fold's edges, where the cloth
+ *  crosses the rod's line, so the cloth falls forward and back between them. Open: the
+ *  same rings bunched into the two stacks at the ends of the rod. */
+export function curtainRings(dimMM: readonly number[], pleats: number, open = false): number[] {
+  const rings = curtainPanels(dimMM, pleats).flatMap((p) => p.folds);
+  if (!open) return rings;
+  const w = dimMM[0] / 1000;
+  const sw = w * CURTAIN_STACK_SHARE;
+  const half = Math.ceil(rings.length / 2);
+  const stack = (n: number, side: -1 | 1) =>
+    Array.from({ length: n }, (_, i) => side * (w / 2 - (n > 1 ? (sw * i) / (n - 1) : 0)));
+  return [...stack(half, -1), ...stack(rings.length - half, 1)].sort((a, b) => a - b);
+}
+
+/** A curtain as cloth hanging from rings on the rod, at its own `dimMM`. DRAWN (the
+ *  default) it hangs in folds across the rod — each fold its own width and depth, pinched
+ *  tight in the header and falling open toward the weighted hem, drifting a little off the
+ *  vertical on the way down, a panel's edges flatter than its middle. OPEN it is folded up
+ *  into two tied-back stacks, one at each end (`buildOpenCurtain`). Inside the curtain's
+ *  depth on both sides of its centre plane. */
 export const curtainCloth = memoLast(
   buildCurtain,
   (dimMM: readonly number[], pleats: number, open = false) => `${dimMM.join('x')}|${pleats}|${open ? 'open' : 'drawn'}`,
@@ -830,25 +1056,43 @@ function buildOpenCurtain(dimMM: readonly number[], pleats: number): SoftMeshDat
 }
 
 function buildDrawnCurtain(dimMM: readonly number[], pleats: number): SoftMeshData {
-  const w = dimMM[0] / 1000;
   const d = dimMM[1] / 1000;
   const h = dimMM[2] / 1000;
-  const n = Math.max(1, pleats);
-  const strip = w / n;
-  const amp = Math.max(0, Math.min(d / 2 - 0.002, strip * 0.45));
-  const xs = even(-w / 2, w / 2, n * 4);
-  const ys = even(-h / 2, h / 2 - 0.04, 16);
+  const top = h / 2 - CURTAIN_TOP_DROP;
+  const header = Math.min(HEADER_M, (top + h / 2) * 0.1);
+  const ys = axis([
+    [-h / 2, top - header, Math.max(0.02, h / 18)],
+    [top - header, top, 0.015],
+  ]);
   const b = new Builder();
-  b.grid(xs, ys, (x, y) => {
-    const xi = (x + w / 2) / strip;
-    const wave = Math.floor(xi / 2);
-    const vary = 0.82 + 0.18 * Math.sin(wave * 2.39 + 0.5);
-    const yn = (y + h / 2) / h;
-    const deep = 0.72 + 0.28 * (1 - yn);
-    // Rows run up the cloth, so `y` takes the place `z` has in a floor sheet: the
-    // unflipped winding faces −z, toward the wall; drawn double-sided either way.
-    return [x, y, amp * vary * deep * Math.sin(Math.PI * xi)];
-  });
+  const seed = dimMM.join('x');
+  for (const panel of curtainPanels(dimMM, pleats)) {
+    const { x0, x1, folds, depth } = panel;
+    const k = depth.length;
+    const narrowest = Math.min(...folds.slice(1).map((f, i) => f - folds[i]));
+    // a fold's crest is a quarter of its width out from the rod's line, at most, and never
+    // past the curtain's own depth
+    const amp = Math.max(0, Math.min(d / 2 - 0.002, narrowest * 0.24));
+    const xs: number[] = [];
+    for (let i = 0; i < k; i++) {
+      for (const x of even(folds[i], folds[i + 1], 8)) if (xs.length === 0 || x > xs[xs.length - 1] + 1e-12) xs.push(x);
+    }
+    const edge = Math.min(0.06, (x1 - x0) * 0.1);
+    b.grid(xs, ys, (x, y) => {
+      // which fold, and how far through it (0 → 2: forward crest, back crest)
+      let i = 0;
+      while (i < k - 1 && x > folds[i + 1]) i++;
+      const phase = (2 * (x - folds[i])) / (folds[i + 1] - folds[i]);
+      const yn = (y + h / 2) / (top + h / 2); // 0 at the hem, 1 at the rings
+      // tight in the header, opening toward the hem, the hem fullest
+      const open = yn > 1 - header / (top + h / 2) ? 0.55 : 0.7 + 0.3 * (1 - yn);
+      // folds wander a little off the vertical as they fall: a shift of phase, so the
+      // cloth's own x stays where its weave says
+      const drift = 0.12 * (1 - yn) * Math.sin(3.1 * yn + 6.28 * softHash(seed, `dr${x0}`));
+      const flat = Math.min(1, 0.15 + (0.85 * Math.min(x - x0, x1 - x)) / edge);
+      return [x, y, amp * depth[i] * open * flat * Math.sin(Math.PI * (phase + drift))];
+    });
+  }
   return b.done();
 }
 

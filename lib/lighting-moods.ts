@@ -52,8 +52,11 @@ export type Sky = {
   env: [string, string, string];
   /** Scales the studio environment with the moment. Dimming the three lights and
    *  leaving this at full strength was the reason a "dark" evening once still read
-   *  as a fully-lit amber room: every material has envMapIntensity 0.5, so the
-   *  environment was quietly supplying most of the light in the scene. */
+   *  as a fully-lit amber room: every material had envMapIntensity 0.5, so the
+   *  environment was quietly supplying most of the light in the scene. Matte surfaces
+   *  (cloth, matte wood, foliage) still sit at 0.5; only the glossier presets in
+   *  `components/three/materials.ts` reflect more, so this calibration still holds for
+   *  most of what fills a room. */
   envMul: number;
   exposure: number;
 };

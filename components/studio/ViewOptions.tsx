@@ -77,6 +77,8 @@ export function ViewOptions() {
   const toggleGrid = useStudio((s) => s.toggleGrid);
   const quality = useStudio((s) => s.quality);
   const setQuality = useStudio((s) => s.setQuality);
+  const ambient = useStudio((s) => s.ambient);
+  const toggleAmbient = useStudio((s) => s.toggleAmbient);
 
   const sound = useSettings((s) => s.sound);
   const setSound = useSettings((s) => s.setSound);
@@ -99,6 +101,13 @@ export function ViewOptions() {
           label="Decor"
           on={dressed}
           onToggle={toggleDressed}
+        />
+        {/* Plants, curtains, a fan, dust in the sun. Off is a genuinely idle canvas,
+            which is also what prefers-reduced-motion gets whatever this says. */}
+        <SwitchRow
+          label="Gentle motion"
+          on={ambient}
+          onToggle={toggleAmbient}
         />
         <SwitchRow
           label="Sounds"

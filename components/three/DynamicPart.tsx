@@ -5,12 +5,21 @@
 // double bed, etc).
 
 import { Color } from 'three';
+import { MirrorGlass } from './MirrorGlass';
+import { DISC_SEGMENTS } from '@/lib/mirror';
+import { GlassMaterial } from './GlassMaterial';
+import { CurtainMaterial } from './CurtainMaterial';
 import { Box, BoxInstances, LeafInstances, RoundInstances, SoftInstances, SoftMesh, StemInstances, type InstanceItem } from './Box';
 import { PartLight } from './PartLight';
 import { SURFACE } from './materials';
 import { FinishMaterial, PartFinishContext, finishChoice } from './part-finish';
 import { finishesFor } from '@/lib/part-finish';
-import { Spin, Sway } from './Motion';
+import { Billow, Spin, Sway } from './Motion';
+import { flutterFor, swayFor } from '@/lib/ambient';
+import { signed, toneLightness } from '@/lib/vary';
+import { bookParts, shelfBooks } from '@/lib/shelf-books';
+import { garmentPattern, type ClothPattern, rugAspect, rugFringe, rugPattern, rugPile } from '@/lib/cloth-pattern';
+import { clothMap, rugMap } from '@/lib/textures';
 import {
   clothesRail,
   fanBlade,
@@ -38,13 +47,19 @@ import { armchairForm, diningChairForm, officeChairForm, ottomanForm } from '@/l
 import {
   bedForm,
   curtainCloth,
+  curtainRings,
+  CURTAIN_RING_R,
   CUSHION_MESH,
   HEADBOARD_T,
-  GARMENT_KINDS,
   GARMENT_MESH,
+  type GarmentKind,
+  garmentDrape,
   SHOE_KINDS,
   SHOE_LINING_MESH,
   SHOE_SOLE_MESH,
+  shoePose,
+  shoeTrim,
+  type ShoeKind,
   SHOE_UPPER_MESH,
   softHash,
   sofaForm,
@@ -426,19 +441,29 @@ function TVGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
 }
 
 function RugGeo({ part }: { part: ScenePart }) {
-  const w = part.dimMM[0] / 1000;
-  const d = part.dimMM[1] / 1000;
+  const [w, d] = rugPile(part.dimMM);
   const base = tint(part);
-  // A thin soft slab (not a zero-thickness plane) gives an edge + pile, and a
-  // slightly darker inset border reads as a woven rug rather than painted floor.
+  // A thin soft slab (not a zero-thickness plane) gives an edge and a pile; its top is
+  // woven in the rug's own pattern — a border, a lattice or kilim bands, seeded per rug
+  // (`lib/cloth-pattern.ts`) as a modulation of its colour, so a recolour still recolours
+  // the whole rug. A fringe of thread lies on the floor at the two short ends, inside the size the rug
+  // declares: the pile is that size less the fringe.
+  const fringe = rugFringe(part.dimMM);
   return (
-    <group position={[0, 0.009, 0]}>
-      <Box size={[w, 0.018, d]} color={base} roughness={0.98} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]}>
-        <planeGeometry args={[w * 0.88, d * 0.82]} />
-        <meshStandardMaterial color={shade(base, -18)} roughness={0.98} />
-      </mesh>
-    </group>
+    <>
+      <group position={[0, 0.009, 0]}>
+        <Box size={[w, 0.018, d]} color={base} roughness={0.98} surface="fabric" />
+        {/* a hair above the slab's top, over its rounded lip; turned so the texture's v runs
+            along the rug's length, whichever way the rug lies */}
+        <group rotation={[0, w > d ? Math.PI / 2 : 0, 0]}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.0092, 0]} receiveShadow>
+            <planeGeometry args={w > d ? [d, w] : [w, d]} />
+            <FinishMaterial surface="fabric" physical color={base} roughness={0.98} map={rugMap(rugPattern(part.id), rugAspect([w, d]))} />
+          </mesh>
+        </group>
+      </group>
+      <BoxInstances items={fringe} color={shade(base, 12)} surface={SURFACE.fabric} />
+    </>
   );
 }
 
@@ -529,7 +554,7 @@ function HardParts({ parts, bodyC, look }: { parts: HardPart[]; bodyC: string; l
           // its face to the front.
           return (
             <mesh key={p.key} position={p.pos} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
-              <cylinderGeometry args={[p.r, p.r, p.t, 28]} />
+              <cylinderGeometry args={[p.r, p.r, p.t, DISC_SEGMENTS]} />
               {material}
             </mesh>
           );
@@ -615,7 +640,7 @@ const LEAF_TONES = ['#5D8A5D', '#6E9A66', '#4F7C4F', '#6FA06A', '#4A7048'] as co
  *  of the two from the plant's proportions. Never a per-axis stretch of fixed geometry
  *  (the old `FitToDim`, gone with its last users, the chairs): that is what squashed the old plant, and a leaf keeps its shape only if it is drawn at its size. */
 function PlantGeo({ part }: { part: ScenePart }) {
-  return <PlantBody dimMM={part.dimMM} pot={tint(part)} />;
+  return <PlantBody dimMM={part.dimMM} pot={tint(part)} seed={softHash(dressed(part).id, 'sway')} />;
 }
 
 const NOPICK = () => {};
@@ -624,8 +649,12 @@ const NOPICK = () => {};
  *  surface's props can carry (`Dressing`), which used to be a cylinder and a ball
  *  while the floor plant beside it had leaves. `noPick` takes it out of raycasting,
  *  as every prop is: a prop is dressing on its surface, not a piece to select. */
-export function PlantBody({ dimMM, pot, noPick }: { dimMM: [number, number, number]; pot: string; noPick?: boolean }) {
+export function PlantBody({ dimMM, pot, noPick, seed = 0 }: { dimMM: [number, number, number]; pot: string; noPick?: boolean; seed?: number }) {
   const g = plantForm(dimMM);
+  // Every plant swayed with phase 0 at one speed, so a room of plants moved as one. The
+  // seed (the piece's id, or a prop's tone) gives each its own phase and speed.
+  const sway = swayFor(seed);
+  const flutter = flutterFor(seed);
   const pick = noPick ? { raycast: NOPICK } : {};
   return (
     <group>
@@ -642,10 +671,14 @@ export function PlantBody({ dimMM, pot, noPick }: { dimMM: [number, number, numb
       </mesh>
       {/* trunk, stalks and leaves sway gently from the soil line */}
       <group position={[0, g.pot.h, 0]}>
-        <Sway amp={0.03} speed={0.9}>
+        <Sway amp={0.04} speed={sway.speed} phase={sway.phase} gustSeed={seed}>
           <group position={[0, -g.pot.h, 0]}>
-            <StemInstances items={g.stems} wood="#4A3526" green="#5B7A45" noPick={noPick} />
-            <LeafInstances items={g.leaves} tones={LEAF_TONES} surface={SURFACE.foliage} noPick={noPick} />
+            {/* a quicker shiver on the other axis while the whole plant leans — stems and
+                leaves together, so a leaf never parts from the stalk it grows on */}
+            <Sway axis="x" amp={flutter.amp} speed={flutter.speed} phase={flutter.phase} gustSeed={seed}>
+              <StemInstances items={g.stems} wood="#4A3526" green="#5B7A45" noPick={noPick} />
+              <LeafInstances items={g.leaves} tones={LEAF_TONES} surface={SURFACE.foliage} noPick={noPick} />
+            </Sway>
           </group>
         </Sway>
       </group>
@@ -803,19 +836,18 @@ function BookshelfGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
   const back = shade(wood, -18);
   const bays = moduleCount(h, SHELF); // vertical compartments
   const gap = h / bays;
-  const booksPerRow = Math.max(4, Math.floor((w - 0.08) / 0.055));
-  const usableW = w - 0.08;
-  const bookW = usableW / booksPerRow;
-  const books: InstanceItem[] = [];
-  for (let row = 0; row < bays; row++) {
-    for (let j = 0; j < booksPerRow; j++) {
-      const seed = (row * 7 + j * 13) % BOOK_COLORS.length;
-      const bh = Math.min(gap * 0.82, 0.16 + (seed % 3) * 0.03);
-      books.push({
-        pos: [-usableW / 2 + (j + 0.5) * bookW, row * gap + 0.018 + bh / 2, 0],
-        size: [bookW * 0.82, bh, d * 0.68],
-        color: BOOK_COLORS[seed],
-      });
+  // Every book is its boards and spine in its cover colour, a cream page block and, on some,
+  // bands across the spine: three instanced sets for the whole shelf, whatever its size.
+  const covers: InstanceItem[] = [];
+  const pages: InstanceItem[] = [];
+  const bands: InstanceItem[] = [];
+  for (const b of shelfBooks(dressed(part).id, [w, d, h], bays, BOOK_COLORS.length)) {
+    const color = shade(BOOK_COLORS[b.colour], b.light);
+    for (const p of bookParts(b)) {
+      const item = { pos: p.pos, size: p.size, rot: p.rot };
+      if (p.kind === 'cover') covers.push({ ...item, color });
+      else if (p.kind === 'pages') pages.push(item);
+      else bands.push({ ...item, color: b.gilt ? DETAIL.gilt : DETAIL.bookBand });
     }
   }
   return (
@@ -833,11 +865,13 @@ function BookshelfGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
       {/* Books — a filled row resting on each compartment floor. At the clamp
           ceiling that is 7 bays × 42 spines = 294 of them, which as individual
           meshes made ONE bookshelf the heaviest object in the room (294
-          geometries + 294 materials, doubled in the shadow pass). One
-          InstancedMesh, one material, per-instance colour for the spines.
+          geometries + 294 materials, doubled in the shadow pass). Instanced sets
+          now — covers, pages, bands — each one draw call, per-instance colour.
           The old 0.25 edge outline is gone with them: a 5cm spine's outline was
           a hairline at any real zoom, and outlines were the "flat CAD" tell. */}
-      <BoxInstances items={books} color="#ffffff" surface={{ roughness: 0.88 }} />
+      <BoxInstances items={covers} color="#ffffff" surface={{ roughness: 0.82 }} />
+      <BoxInstances items={pages} color={DETAIL.pages} surface={{ roughness: 0.95 }} />
+      <BoxInstances items={bands} color="#ffffff" surface={{ roughness: 0.45, metalness: 0.3 }} />
     </>
   );
 }
@@ -845,6 +879,14 @@ function BookshelfGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
 // Parametric: open shoe rack. Tier count derives from height; each tier is a
 // width-filling slatted shelf tilted back so shoes lean. Widening adds slats — and
 // pairs of shoes, which `shoeRow` seeds per rack so the rack is never shown empty.
+/** Each kind's leather or cloth: a loafer's polished leather, a trainer's canvas, a
+ *  boot's suede. */
+const SHOE_FINISH: Record<ShoeKind, { roughness: number; clearcoat?: number; clearcoatRoughness?: number }> = {
+  loafer: { roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.4 },
+  trainer: { roughness: 0.78 },
+  boot: { roughness: 0.96 },
+};
+
 function ShoeRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
   const w = part.dimMM[0] / 1000;
   const d = part.dimMM[1] / 1000;
@@ -854,7 +896,18 @@ function ShoeRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
   const gap = h / tiers;
   const posts = [-1, 1].flatMap((sx) => [-1, 1].map((sz) => [sx * (w / 2 - 0.02), sz * (d / 2 - 0.02)] as [number, number]));
   const shoes = shoeRow(dressed(part));
-  const shoeTone = (b: (typeof shoes)[number]) => (locked ? shade(SCENE.lockedTint, b.sole ? -10 : 10) : (b.sole ? DECOR.sole : DECOR.shoe)[b.tone % DECOR.shoe.length]);
+  const rackId = dressed(part).id;
+  // A trainer stands on a pale midsole (a gum one under a white trainer); a loafer and a boot
+  // on a dark sole of their own tone.
+  const soleColour = (b: (typeof shoes)[number]) =>
+    b.kind === 'trainer' && b.tone % DECOR.shoe.length !== 2 ? DETAIL.midsole : DECOR.sole[b.tone % DECOR.shoe.length];
+  const shoeTone = (b: (typeof shoes)[number]) => (locked ? shade(SCENE.lockedTint, b.sole ? -10 : 10) : shade(b.sole ? soleColour(b) : DECOR.shoe[b.tone % DECOR.shoe.length], toneLightness(b.tone, DECOR.shoe.length, b.sole ? 4 : 7)));
+  // Set down a little toes-out and out of line with its partner (`shoePose`).
+  const posed = (b: (typeof shoes)[number]) => {
+    const { yaw, dz } = shoePose(rackId, b);
+    return { ...b, pos: [b.pos[0], b.pos[1], b.pos[2] + dz] as [number, number, number], rot: [0, yaw, 0] as [number, number, number] };
+  };
+  const lace = locked ? shade(SCENE.lockedTint, 25) : DETAIL.lace;
   const lining = locked ? shade(SCENE.lockedTint, -30) : DETAIL.lining;
   return (
     <>
@@ -870,8 +923,12 @@ function ShoeRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
           pos: [0, 0, -d / 2 + (j + 0.5) * (d / slatCount)] as [number, number, number],
           size: [w - 0.06, 0.012, 0.018] as [number, number, number],
         }));
-        const tier = shoes.filter((b) => b.tier === i);
+        const tier = shoes.filter((b) => b.tier === i).map(posed);
         const soles = tier.filter((b) => b.sole);
+        // from the shoes as `shoeRow` placed them: `shoeTrim` applies the pose itself
+        const trims = shoes.filter((b) => b.tier === i && !b.sole).map((b) => shoeTrim(b, shoePose(rackId, b)));
+        const laces: InstanceItem[] = trims.flatMap((t) => t.laces);
+        const tongues: InstanceItem[] = trims.flatMap((t) => t.tongue);
         return (
           <group key={i} position={[0, (i + 0.5) * gap, 0]} rotation={[-SHOE_TIER_TILT, 0, 0]}>
             <BoxInstances items={slats} color={wood} surface={SURFACE.wood} />
@@ -884,11 +941,13 @@ function ShoeRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
             {/* Each shoe is a sole and an upper of its kind standing on it, with the dark
                 lining showing at the floor of its opening. */}
             <SoftInstances mesh={SHOE_SOLE_MESH} items={soles} color="#ffffff" colorOf={(k) => shoeTone(soles[k])} surface={{ roughness: 0.85 }} />
+            {laces.length > 0 && <BoxInstances items={laces} color={lace} surface={{ roughness: 0.9 }} />}
+            {tongues.length > 0 && <BoxInstances items={tongues} color={lining} surface={{ roughness: 0.9 }} />}
             {SHOE_KINDS.map((kind) => {
               const uppers = tier.filter((b) => !b.sole && b.kind === kind);
               return (
                 <group key={kind}>
-                  <SoftInstances mesh={SHOE_UPPER_MESH[kind]} items={uppers} color="#ffffff" colorOf={(k) => shoeTone(uppers[k])} surface={{ roughness: 0.7 }} doubleSide />
+                  <SoftInstances mesh={SHOE_UPPER_MESH[kind]} items={uppers} color="#ffffff" colorOf={(k) => shoeTone(uppers[k])} surface={SHOE_FINISH[kind]} doubleSide />
                   <SoftInstances mesh={SHOE_LINING_MESH[kind]} items={uppers} color={lining} surface={{ roughness: 0.95 }} doubleSide />
                 </group>
               );
@@ -907,6 +966,7 @@ function ShoeRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
 function ClothesRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
   const d = part.dimMM[1] / 1000;
   const h = part.dimMM[2] / 1000;
+  const railId = dressed(part).id;
   const rail = clothesRail(dressed(part));
   const { pipe, flange, postX, footY, topY, lowY } = rail;
   const iron = body(part, locked);
@@ -915,18 +975,35 @@ function ClothesRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) 
   const footLen = d - 2 * flange;
   const hangerWood = locked ? shade(SCENE.lockedTint, 20) : DETAIL.lightWood;
   const hangers: InstanceItem[] = [];
+  const hooks: InstanceItem[] = [];
   for (const g of rail.garments) {
     // the hook, from the bar's underside down to the hanger, and the hanger's neck the
     // garment's shoulders fold over — its arms are inside the cloth
     hangers.push({ pos: [g.x, topY - pipe - 0.03, 0], size: [0.004, 0.06, 0.004] });
+    // ...and the hook's curl up the bar's front to its crown, no higher than the rail (the
+    // rack's own top), and finer than the neck so the two do not share a face
+    hooks.push({ pos: [g.x, topY, pipe + 0.002], size: [0.003, 2 * pipe, 0.003] });
+    // ...and under the bar, from the neck out to that curl, so the hook is one wire
+    hooks.push({ pos: [g.x, topY - pipe - 0.0015, (pipe + 0.0035) / 2], size: [0.0026, 0.0026, pipe + 0.0035] });
     hangers.push({ pos: [g.x, g.top, 0], size: [0.012, 0.016, 0.03] });
   }
-  // One instanced set per kind of garment, each hung in the box `clothesRail` gives it.
-  const byKind = GARMENT_KINDS.map((kind) => {
-    const hung = rail.garments.filter((g) => g.kind === kind);
+  // One instanced set per kind of garment, the cloth it is woven in and the way it drapes,
+  // each hung in the box `clothesRail` gives it.
+  const seedOf = (g: (typeof rail.garments)[number]) => `${railId}:${g.x.toFixed(4)}`;
+  // Grouped in one pass: only the combinations actually on the rail become a batch.
+  const groups = new Map<string, { kind: GarmentKind; pattern: ClothPattern; drape: number; hung: typeof rail.garments }>();
+  for (const g of rail.garments) {
+    const pattern = garmentPattern(seedOf(g), g.kind);
+    const drape = garmentDrape(seedOf(g));
+    const k = `${g.kind}:${pattern}:${drape}`;
+    const set = groups.get(k);
+    if (set) set.hung.push(g);
+    else groups.set(k, { kind: g.kind, pattern, drape, hung: [g] });
+  }
+  const byKind = [...groups.values()].map(({ kind, pattern, drape, hung }) => {
     const items: SoftItem[] = hung.map((g) => ({ pos: [g.x, g.top - g.length / 2, 0], size: [g.thick, g.length, g.width] }));
-    const tone = (k: number) => (locked ? shade(SCENE.lockedTint, 10) : DECOR.garment[hung[k].tone % DECOR.garment.length]);
-    return { kind, items, tone };
+    const tone = (k: number) => (locked ? shade(SCENE.lockedTint, 10) : shade(DECOR.garment[hung[k].tone % DECOR.garment.length], 7 * signed(railId, `light:${hung[k].x.toFixed(4)}`)));
+    return { kind, pattern, drape, items, tone };
   });
   return (
     <>
@@ -971,8 +1048,9 @@ function ClothesRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) 
         </mesh>
       ))}
       {hangers.length > 0 && <BoxInstances items={hangers} color={hangerWood} surface={{ roughness: 0.6 }} />}
-      {byKind.map(({ kind, items, tone }) => (
-        <SoftInstances key={kind} mesh={GARMENT_MESH[kind]} items={items} color="#ffffff" colorOf={tone} surface={SURFACE.fabric} doubleSide />
+      {hooks.length > 0 && <BoxInstances items={hooks} color={DETAIL.steel} surface={SURFACE.metal} />}
+      {byKind.map(({ kind, pattern, drape, items, tone }) => (
+        <SoftInstances key={`${kind}:${pattern}:${drape}`} mesh={GARMENT_MESH[kind][drape]} items={items} color="#ffffff" colorOf={tone} surface={{ ...SURFACE.fabric, map: clothMap(pattern) }} doubleSide />
       ))}
     </>
   );
@@ -1024,7 +1102,7 @@ function BedGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
  *  1260 mm less floor than the 3D tab drew. The proportions live in `lib/foot-cells.ts`,
  *  where the plan's outline and the containment and tuck tests read them too. */
 function DeskGeo({ part, locked, lShape }: { part: ScenePart; locked: boolean; lShape: boolean }) {
-  return <HardParts parts={deskForm(part.dimMM, lShape)} bodyC={body(part, locked)} look={{ surface: 'wood', roughness: 0.65 }} />;
+  return <HardParts parts={deskForm(part.dimMM, lShape)} bodyC={body(part, locked)} look={{ surface: 'woodSatin' }} />;
 }
 
 // ─── Tech / Appliances ──────────────────────────────────────────────────
@@ -1124,25 +1202,42 @@ function CurtainGeo({ part }: { part: ScenePart }) {
   const w = part.dimMM[0] / 1000;
   const h = part.dimMM[2] / 1000;
   const cloth = tint(part);
-  // One cloth hanging in soft waves from the rod, a wave per two pleats — gathered at the
-  // header, deeper toward the hem, no two quite alike.
-  // Open, the same cloth is folded up into a tied-back stack at each end of the rod.
-  const drape = curtainCloth(part.dimMM, moduleCount(w, PLEAT), part.curtainOpen === true);
+  // Cloth hanging from rings on the rod (`curtainCloth`). Drawn: a pair of panels once it
+  // is wide enough, a fold per two pleats, each its own width and depth. Open: the same
+  // cloth folded up into a tied-back stack at each end of the rod, the rings with it.
+  const pleats = moduleCount(w, PLEAT);
+  const open = part.curtainOpen === true;
+  const drape = curtainCloth(part.dimMM, pleats, open);
+  const rodY = h / 2 - 0.015;
   return (
     <>
       {/* horizontal rod */}
-      <mesh position={[0, h / 2 - 0.015, 0]} rotation={[0, 0, Math.PI / 2]}>
+      <mesh position={[0, rodY, 0]} rotation={[0, 0, Math.PI / 2]}>
         <cylinderGeometry args={[0.018, 0.018, w * 1.05, 12]} />
         <meshStandardMaterial color={DETAIL.brass} {...SURFACE.metal} />
       </mesh>
       {/* finials */}
       {[-1, 1].map((s) => (
-        <mesh key={s} position={[s * (w / 2 + 0.025), h / 2 - 0.015, 0]}>
+        <mesh key={s} position={[s * (w / 2 + 0.025), rodY, 0]}>
           <sphereGeometry args={[0.03, 12, 12]} />
           <meshStandardMaterial color={DETAIL.brass} {...SURFACE.metal} />
         </mesh>
       ))}
-      <SoftMesh mesh={drape} color={cloth} surface={SURFACE.fabric} doubleSide />
+      {/* a ring round the rod wherever the cloth crosses the rod's line, holding its top */}
+      {curtainRings(part.dimMM, pleats, open).map((x, i) => (
+        <mesh key={i} position={[x, rodY, 0]} rotation={[0, Math.PI / 2, 0]}>
+          <torusGeometry args={[CURTAIN_RING_R, 0.0035, 6, 18]} />
+          <meshStandardMaterial color={DETAIL.brass} {...SURFACE.metal} />
+        </mesh>
+      ))}
+      {/* the cloth lifts off the window in the breeze, turning about the rod's line */}
+      <group position={[0, rodY, 0]}>
+        <Billow curtainId={part.id} seed={softHash(part.id, 'breeze')}>
+          <group position={[0, -rodY, 0]}>
+            <SoftMesh mesh={drape} color={cloth} surface={SURFACE.fabric} doubleSide material={<CurtainMaterial curtainId={part.id} color={cloth} />} />
+          </group>
+        </Billow>
+      </group>
     </>
   );
 }
@@ -1151,13 +1246,13 @@ function CurtainGeo({ part }: { part: ScenePart }) {
 /** Drawn at its stored size by `diningTableForm`: a top eased underneath, an apron set
  *  back from the legs' faces, four square legs on felt glides. */
 function DiningTableGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
-  return <HardParts parts={diningTableForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'wood', roughness: 0.65 }} />;
+  return <HardParts parts={diningTableForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'woodSatin' }} />;
 }
 
 /** Drawn by `coffeeTableForm`: a top eased underneath, an apron, tapered legs in brass
  *  ferrules and a lower shelf. */
 function CoffeeTableGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
-  return <HardParts parts={coffeeTableForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'wood', roughness: 0.65 }} />;
+  return <HardParts parts={coffeeTableForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'woodSatin' }} />;
 }
 
 /** Drawn at its own size by `sideTableForm`: a square top on a turned column and a
@@ -1165,7 +1260,7 @@ function CoffeeTableGeo({ part, locked }: { part: ScenePart; locked: boolean }) 
 function SideTableGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
   return (
     <group scale={[1, 1, part.dimMM[1] / part.dimMM[0]]}>
-      <HardParts parts={sideTableForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'wood', roughness: 0.65 }} />
+      <HardParts parts={sideTableForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'woodSatin' }} />
     </group>
   );
 }
@@ -1204,7 +1299,7 @@ function OttomanGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
 /** A worktop on legs, end panels or nothing, in the piece's own colour. */
 function WorktopGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
   const { ends } = blockStyleFor(part.shape, part.blockStyle);
-  return <HardParts parts={worktopForm(part.dimMM, ends!)} bodyC={body(part, locked)} look={{ surface: 'wood', roughness: 0.65 }} />;
+  return <HardParts parts={worktopForm(part.dimMM, ends!)} bodyC={body(part, locked)} look={{ surface: 'woodSatin' }} />;
 }
 
 /** A partition: aluminium frame, a fabric board in the piece's colour, and a glass band.
@@ -1218,12 +1313,12 @@ function ScreenGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
       {glass.map((g, i) => (
         <mesh key={i} position={[(g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2, (g.z0 + g.z1) / 2]}>
           <boxGeometry args={[g.x1 - g.x0, g.y1 - g.y0, g.z1 - g.z0]} />
+          {/* Frosted: a high roughness scatters what is behind it, so it reads as milky
+              rather than as a lighter clear pane. */}
           {g.kind === 'frosted' ? (
-            // Milky: a high roughness scatters what is behind it, so it reads as frosted
-            // rather than as a lighter clear pane.
-            <meshStandardMaterial color={DETAIL.windowGlass} {...SURFACE.glass} roughness={0.9} transparent opacity={0.72} />
+            <GlassMaterial frosted opacity={0.72} roughness={0.9} metalness={0} />
           ) : (
-            <meshStandardMaterial color={DETAIL.windowGlass} {...SURFACE.glass} transparent opacity={0.3} metalness={0.1} />
+            <GlassMaterial opacity={0.3} roughness={SURFACE.glass.roughness} />
           )}
         </mesh>
       ))}
@@ -1269,10 +1364,16 @@ function MirrorGeo({ part, oval }: { part: ScenePart; oval: boolean }) {
     return (
       <group scale={[1, part.dimMM[2] / part.dimMM[0], 1]}>
         <HardParts parts={ovalMirrorForm(part.dimMM)} bodyC={frame} look={look} />
+        <MirrorGlass dimMM={part.dimMM} oval />
       </group>
     );
   }
-  return <HardParts parts={mirrorForm(part.dimMM)} bodyC={frame} look={look} />;
+  return (
+    <>
+      <HardParts parts={mirrorForm(part.dimMM)} bodyC={frame} look={look} />
+      <MirrorGlass dimMM={part.dimMM} oval={false} />
+    </>
+  );
 }
 
 /** Drawn at its stored size by `windowForm`: a frame and casement sashes in the opening,
@@ -1286,7 +1387,7 @@ function WindowGeo({ part }: { part: ScenePart }) {
       {glass.map((g, i) => (
         <mesh key={i} position={[(g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2, g.z]}>
           <planeGeometry args={[g.x1 - g.x0, g.y1 - g.y0]} />
-          <meshStandardMaterial color={DETAIL.windowGlass} transparent opacity={0.32} roughness={0.1} metalness={0.1} side={2} />
+          <GlassMaterial opacity={0.32} doubleSide windowId={part.id} />
         </mesh>
       ))}
     </>
@@ -1561,7 +1662,7 @@ function ChestFreezerGeo({ part, locked }: { part: ScenePart; locked: boolean })
 
 /** Low TV console on legs: doors in the end bays, open niches between (`tvConsoleForm`). */
 function TvConsoleGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
-  return <HardParts parts={tvConsoleForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'wood', roughness: 0.45 }} />;
+  return <HardParts parts={tvConsoleForm(part.dimMM)} bodyC={body(part, locked)} look={{ surface: 'woodSatin' }} />;
 }
 
 /** Round wooden stool. `stoolForm` draws it on a circle of the declared width; the

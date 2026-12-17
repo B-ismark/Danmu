@@ -74,7 +74,9 @@ export function FinishMaterial({
   const fin = finishedSurface(surface, usePartFinish());
   const preset = fin.key ? SURFACE[fin.key] : undefined;
   const r = (fin.owns ? undefined : roughness) ?? preset?.roughness;
-  const usePhysical = physical || (fin.owns && fin.key !== undefined && PHYSICAL_SURFACES.includes(fin.key));
+  // Any surface whose preset needs the physical shader gets it, finished or not: a satin
+  // top's clearcoat on a round leg was dropped by the standard material otherwise.
+  const usePhysical = physical || (fin.key !== undefined && PHYSICAL_SURFACES.includes(fin.key));
   return usePhysical ? (
     <meshPhysicalMaterial {...preset} {...rest} roughness={r} />
   ) : (
