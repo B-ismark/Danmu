@@ -627,19 +627,22 @@ export function velvetFields(size = 256, seed = 16): SurfaceFields {
   return { ...f, tileM: 0.4, bump: 0.8 };
 }
 
-/** Bouclé: a looped yarn, so the surface is a crowd of small nubs — 4–6 mm — with
- *  shadow between them. Relief does the work, and a deep one: it is the one fabric
- *  people choose for its texture rather than its colour. */
+/** Bouclé: a looped yarn, so the surface is a crowd of small nubs — about 3 mm — with
+ *  shadow between them. The shadow is painted into the tone rather than carved: the
+ *  first version carved it (44 cycles, bump 6, normal 0.7) and read as gravel, nubs
+ *  a centimetre proud under a raking lamp (the user, 2026-12-17). Fine, shallow
+ *  relief and a darker tone between the loops read as yarn; it still clears the
+ *  three-times-linen bar in `tests/finish-visibility.test.ts`, on tone now. */
 export function boucleFields(size = 256, seed = 17): SurfaceFields {
-  const loops = fbm(44, 44, 1, seed);
-  const small = fbm(88, 88, 1, seed + 3);
+  const loops = fbm(64, 64, 1, seed);
+  const small = fbm(96, 96, 1, seed + 3);
   const heather = fbm(6, 6, 3, seed + 5);
   const f = fields(size, (u, v) => {
     const l = smoothstep(0.4, 0.75, 0.7 * loops(u, v) + 0.3 * small(u, v));
-    const tone = 1 - 0.22 * (1 - l) - 0.06 * heather(u, v);
+    const tone = 1 - 0.5 * (1 - l) - 0.06 * heather(u, v);
     return [l, tone, 0.96 + 0.04 * l];
   });
-  return { ...f, tileM: 0.2, bump: 6 };
+  return { ...f, tileM: 0.2, bump: 4 };
 }
 
 /** Painted wood: the same grain, under a coat of paint. The colour goes flat — no

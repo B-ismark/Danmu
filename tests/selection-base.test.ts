@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { BASE_LIFT, BASE_THICKNESS, selectionBase } from '@/lib/selection-base';
+import { ShapeUtils } from 'three';
+import { BASE_LIFT, BASE_THICKNESS, selectionBase, selectionShapes } from '@/lib/selection-base';
 
 // The translucent base under a selected piece. It is a cue about THIS piece, so it
 // has to sit against the surface the piece is fixed to and show round every edge
@@ -73,6 +74,59 @@ describe('the selection base', () => {
       const b = selectionBase('floor', [...dim]);
       expect(b.radius).toBeGreaterThan(0);
       expect(b.radius * 2).toBeLessThanOrEqual(Math.min(...b.size) + 1e-9);
+    }
+  });
+
+  it('is a frame: hollow exactly where the piece stands, so it covers none of it', () => {
+    for (const [anchor, dim] of [
+      ['floor', [2000, 1400, 10]],
+      ['floor', [2000, 900, 850]],
+      ['wall-mid', [1200, 60, 700]],
+      ['ceiling', [1000, 1000, 400]],
+    ] as const) {
+      const b = selectionBase(anchor, [...dim]);
+      const [a, c] = b.plane === 'wall' ? [dim[0], dim[2]] : [dim[0], dim[1]];
+      expect(b.hole[0]).toBeCloseTo(a / 1000, 9);
+      expect(b.hole[1]).toBeCloseTo(c / 1000, 9);
+      // what is drawn is the margin, and only the margin
+      expect(b.size[0] - b.hole[0]).toBeCloseTo(2 * b.margin, 9);
+      expect(b.size[1] - b.hole[1]).toBeCloseTo(2 * b.margin, 9);
+      expect(b.holeRadius).toBeGreaterThanOrEqual(0);
+      expect(b.holeRadius).toBeLessThanOrEqual(b.radius);
+      expect(b.holeRadius * 2).toBeLessThanOrEqual(Math.min(...b.hole) + 1e-9);
+    }
+  });
+
+  it('follows the outer corner in by the margin, as an offset outline would', () => {
+    const vase = selectionBase('floor', [120, 120, 300]);
+    expect(vase.holeRadius).toBeCloseTo(Math.max(0, vase.radius - vase.margin), 9);
+  });
+
+  it('never stands prouder than a flat piece: a rug wears a rim, not a kerb', () => {
+    // The user could not see a rug's new weave through 24 mm of frosted slab over 10 mm of pile.
+    for (const h of [3, 6, 10, 20]) {
+      const rug = selectionBase('floor', [2000, 1400, h]);
+      expect(rug.at + rug.thickness).toBeLessThanOrEqual(h / 1000 + 1e-9);
+      expect(rug.thickness).toBeGreaterThan(0);
+    }
+    expect(selectionBase('floor', [2000, 1400, 10]).thickness).toBeCloseTo(0.01 - BASE_LIFT, 9);
+    // a piece taller than the slab keeps the whole slab
+    expect(selectionBase('floor', [600, 600, 26]).thickness).toBe(BASE_THICKNESS);
+  });
+
+  it('draws only the margin: the frame is the outline less the footprint, the rim the outline alone', () => {
+    for (const dim of [[2000, 1400, 10], [2000, 900, 850], [120, 120, 300]] as const) {
+      const b = selectionBase('floor', [...dim]);
+      const { frame, outline } = selectionShapes(b);
+      const area = (pts: { x: number; y: number }[]) => Math.abs(ShapeUtils.area(pts));
+      const { shape, holes } = frame.extractPoints(6);
+      expect(holes).toHaveLength(1);
+      expect(outline.holes).toHaveLength(0);
+      // the hole is the footprint, less its rounded corners
+      const hole = area(holes[0]);
+      expect(hole).toBeLessThanOrEqual((dim[0] * dim[1]) / 1e6 + 1e-9);
+      expect(hole).toBeGreaterThan((dim[0] * dim[1]) / 1e6 - (4 - Math.PI) * b.holeRadius ** 2 - 1e-4);
+      expect(area(outline.extractPoints(6).shape)).toBeCloseTo(area(shape), 9);
     }
   });
 });
