@@ -43,9 +43,10 @@ export function Highlight({
   /** 'invalid' wins over 'selected' wins over 'hovered' — caller decides. */
   state: 'selected' | 'hovered' | 'invalid';
 }) {
-  const base = selectionBase(anchor, sizeMM);
+  const base = selectionBase(anchor, sizeMM, { refused: state === 'invalid' });
   const [a, b] = base.size;
-  const [ha, hb] = base.hole;
+  // 0 × 0 stands for "no hole" in the memo's keys; the shapes read `base.hole` itself.
+  const [ha, hb] = base.hole ?? [0, 0];
 
   // Two solids from one outline: the frame that is drawn, and the same outline WITHOUT
   // its hole, which draws nothing and carries the rim. The rim round the hole would lie
@@ -53,7 +54,7 @@ export function Highlight({
   // sofa's side for every pixel, and under a table it would draw a rectangle between the
   // legs. Only the outer edge is the cue.
   const [geometry, rimGeometry] = useMemo(() => {
-    const { frame, outline } = selectionShapes({ size: [a, b], hole: [ha, hb], radius: base.radius, holeRadius: base.holeRadius });
+    const { frame, outline } = selectionShapes({ size: [a, b], hole: ha ? [ha, hb] : null, radius: base.radius, holeRadius: base.holeRadius });
     const opts = { depth: base.thickness, bevelEnabled: false, curveSegments: 6 };
     return [new ExtrudeGeometry(frame, opts), new ExtrudeGeometry(outline, opts)];
   }, [a, b, ha, hb, base.radius, base.holeRadius, base.thickness]);

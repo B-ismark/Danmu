@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { ShapeUtils } from 'three';
 import { BASE_LIFT, BASE_THICKNESS, selectionBase, selectionShapes } from '@/lib/selection-base';
@@ -85,15 +86,16 @@ describe('the selection base', () => {
       ['ceiling', [1000, 1000, 400]],
     ] as const) {
       const b = selectionBase(anchor, [...dim]);
+      const hole = b.hole!;
       const [a, c] = b.plane === 'wall' ? [dim[0], dim[2]] : [dim[0], dim[1]];
-      expect(b.hole[0]).toBeCloseTo(a / 1000, 9);
-      expect(b.hole[1]).toBeCloseTo(c / 1000, 9);
+      expect(hole[0]).toBeCloseTo(a / 1000, 9);
+      expect(hole[1]).toBeCloseTo(c / 1000, 9);
       // what is drawn is the margin, and only the margin
-      expect(b.size[0] - b.hole[0]).toBeCloseTo(2 * b.margin, 9);
-      expect(b.size[1] - b.hole[1]).toBeCloseTo(2 * b.margin, 9);
+      expect(b.size[0] - hole[0]).toBeCloseTo(2 * b.margin, 9);
+      expect(b.size[1] - hole[1]).toBeCloseTo(2 * b.margin, 9);
       expect(b.holeRadius).toBeGreaterThanOrEqual(0);
       expect(b.holeRadius).toBeLessThanOrEqual(b.radius);
-      expect(b.holeRadius * 2).toBeLessThanOrEqual(Math.min(...b.hole) + 1e-9);
+      expect(b.holeRadius * 2).toBeLessThanOrEqual(Math.min(...hole) + 1e-9);
     }
   });
 
@@ -128,5 +130,28 @@ describe('the selection base', () => {
       expect(hole).toBeGreaterThan((dim[0] * dim[1]) / 1e6 - (4 - Math.PI) * b.holeRadius ** 2 - 1e-4);
       expect(area(outline.extractPoints(6).shape)).toBeCloseTo(area(shape), 9);
     }
+  });
+
+  it('goes solid when the piece is refused: a red slab over a rug, not a red line round it', () => {
+    const rug = selectionBase('floor', [2000, 1400, 10], { refused: true });
+    expect(rug.hole).toBeNull();
+    expect(rug.thickness).toBe(BASE_THICKNESS);
+    // over the rug, not inside it
+    expect(rug.at + rug.thickness).toBeGreaterThan(0.01);
+    expect(selectionShapes(rug).frame.holes).toHaveLength(0);
+    // the same size and margin as the frame it replaces, so nothing jumps
+    const framed = selectionBase('floor', [2000, 1400, 10]);
+    expect(rug.size).toEqual(framed.size);
+    // and only while refused
+    expect(framed.hole).not.toBeNull();
+    expect(selectionBase('floor', [2000, 1400, 10], { refused: false }).hole).not.toBeNull();
+    // a wall piece's slab stays inside it, refused or not
+    const tv = selectionBase('wall-mid', [1200, 15, 700], { refused: true });
+    expect(tv.hole).toBeNull();
+    expect(tv.thickness).toBe(selectionBase('wall-mid', [1200, 15, 700]).thickness);
+  });
+
+  it('is asked for by the renderer whenever the move is refused', () => {
+    expect(readFileSync('components/three/Highlight.tsx', 'utf8')).toContain("selectionBase(anchor, sizeMM, { refused: state === 'invalid' })");
   });
 });
