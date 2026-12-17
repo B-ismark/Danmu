@@ -2169,12 +2169,12 @@ inside the box.
 
 ## Look and light
 
-### Realism: wood, glass, books, shoes, clothes, rugs and idle motion — branch `phase1-realism`, UNCOMMITTED, no PR yet
+### Realism: wood, glass, books, shoes, clothes, rugs and idle motion — branch `phase1-realism`, PR #349, NOT LOOKED AT
 
-**Rides:** the working tree of `phase1-realism`, not yet committed. This item is here
-ahead of the file's own rule (a commit and a PR first) because the user asked for it;
-re-point it at the PR, then the merge commit, when there is one. Checked so far in
-headless Chromium on SwiftShader at low zoom only. Nothing here has been on a real GPU.
+**Rides:** `phase1-realism`, B-ismark/Danmu#349 (first commit `8c0e6f1`; tsc and eslint
+clean, vitest 5641 passed / 1 expected fail / 1 skipped, measured on its working tree just
+before that commit). Re-point at the merge commit when it lands. Checked so far in headless
+Chromium on SwiftShader at low zoom only. Nothing here has been on a real GPU.
 
 **Where, and what wrong looks like — one stop each.** Use a room on **High** at midday
 (the day strip at 12:48) with a window on the sun's side. Add a bookshelf, shoe rack,
