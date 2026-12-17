@@ -2501,6 +2501,49 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   drops it silently on a standard one — `tests/sheen-material.test.ts` holds the
   hand-written materials to that. Lamp shades glow with the bulb inside them
   (`shadeGlow` in `lib/light-units.ts`).
+- **Wood and floor are procedural and seeded** (`lib/wood-grain.ts`, `lib/texture-pack.ts`):
+  one pure field per texel gives a tone, a height for the normal map and a roughness
+  multiplier, periodic in both directions so the tile has no seam. The tone is a
+  **modulation** multiplied over the user's colour and held to `[TONE_MIN, 1]` — the one
+  sanctioned albedo map, and it never replaces the colour, so a recoloured cabinet is still
+  the colour picked, with figure in it. `lib/grain-uv.ts` re-projects a box's UVs in
+  metres with V along its longest side, so a worktop and a leg carry wood at the same scale
+  and every board's grain runs along it rather than across. The 512 px maps are ~0.2 s of
+  arithmetic, so `lib/textures.worker.ts` builds them off the main thread; `lib/textures.ts`
+  falls back to building them inline (tests, no module workers, a worker that failed), and
+  the same seed gives the same bytes either way.
+- **The canvas veil** (`components/studio/CanvasVeil.tsx`) is opaque paper over the
+  canvas while a room is not the room yet: while its three IndexedDB parts load (so the
+  previous room never shows), until the first frame (shader compilation), and on the 3D tab
+  until the wood and floor maps arrive — so surfaces never visibly gain their grain a moment
+  after the room appears. Its words fade in after a beat, so a fast load is paper and not a
+  flash of text. `MaterialBudget` in `Room.tsx` starts the textures at mount, alongside
+  shader compilation, so that third wait is usually never seen.
+- **Glass** (`components/three/GlassMaterial.tsx`) is real transmission on High — the room
+  refracted through the pane, its tint an ABSORPTION (`attenuationColor`), never `color`,
+  which would tint the whole garden — and the old translucent sheet on Fast. Transmission
+  costs one extra pass of the opaque scene per frame, run at half resolution
+  (`transmissionResolutionScale`), and only while a transmissive pane is drawn. **A pane
+  wholly behind a closed curtain draws the cheap sheet** (`lib/curtain-cover.ts`,
+  `useWindowHidden`), so a fully curtained room pays no transmission pass at all. The test
+  is strict on purpose — every sample of the glass covered, the curtain within 0.15 m of
+  it, and the sight line past its edges accounted for — because drawing VISIBLE glass as
+  the sheet is the worse mistake. Hidden curtains (`useStudio.hidden`) cover nothing. The
+  same geometry answers the other way round: a curtain with daylight behind it glows a
+  little (`curtainGlow`, `useCurtainBacklit`). Both hooks compute inside the store
+  selector against a one-entry memo, so a pane re-renders only when its own answer flips.
+- **Sets vary per piece, around their colour** (`lib/vary.ts`): every draw is
+  `softHash(id, salt)`, so a room looks the same after a reload and a new draw never shifts
+  an old one, and lightness offsets of a few percent keep each palette tone itself.
+  Books (`lib/shelf-books.ts`) are boards, a spine and a set-back page block, of varied
+  thickness, height and depth, with gilt or black bands, a leaning book or a short stack
+  per shelf. Shoes (`shoePose`, `shoeTrim` in `lib/soft-goods.ts`) stand toes-out in
+  pairs with a toe spring, a midsole and, on trainers, laces and a tongue held inside the
+  box. Clothes take sleeves, a crease and a woven pattern, and a rug a border, lattice or
+  bands with a fringe inside its declared length (`lib/cloth-pattern.ts` — grey
+  modulations again, tiled by `clothMap` / `rugMap`). Curtains hang in folds from rings on
+  the rod (`curtainCloth`, `curtainRings`). Not drawn, deliberately: a curtain lining,
+  which nothing in the room can see.
 - **Ground shadows** (`GroundShadows` in `Room.tsx`) are a drei `ContactShadows`
   bake, not a per-frame render — the scene is drawn into a depth target and
   blurred, which is far too expensive to repeat at 60fps for a room that is
@@ -2520,8 +2563,31 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   which puts it on `STROKE_LAYER`: the main camera sees that layer, the bake's
   camera does not. `tests/strokes.test.tsx` fails on a drei stroke imported
   anywhere else.
-- **Idle micro-motion** (`Motion.tsx`): fan spins, plant sways. The ceiling light is
-  flush to the slab and does not swing.
+- **Idle motion** (`Motion.tsx`, arithmetic in `lib/ambient.ts`). The only things that
+  move on their own: a fan spins; a plant sways and shivers; a curtain lifts off its window;
+  dust hangs in a sunbeam; after dark a candle flickers. Everything the air moves reads one
+  shared breeze (`gust`: a slow swell, squared toward long lulls), so a plant and the
+  curtain beside it stir together. The ceiling light is flush to the slab and does not swing.
+  · **Every one of them keeps the canvas drawing** (`frameloop="demand"` needs a shared
+    60 Hz ask, `useMotionTick`), so each is gated as narrowly as it can be. **View → Display
+    → Gentle motion** (`useStudio.ambient`, persisted, on by default) stills all of them,
+    and prefers-reduced-motion stills them whatever it says — one answer, `useStill`, so the
+    switch cannot miss one; stilled, a group goes back to rest and the canvas goes idle. A
+    hidden tab asks for no frames.
+  · **A curtain** (`Billow`) turns about its rod's line by `curtainLift`, which is ONE-SIDED
+    and negative: cloth against a window can lift into the room and can never swing back
+    through the glass (turning about +X by a positive angle sends the hem to −Z). It stirs
+    only on High and only while backlit — over a window, by day — because curtains are in
+    most furnished rooms and an ungated one kept every such room drawing day and night.
+  · **Dust** (`components/three/SunMotes.tsx`) is a few dozen additive points per window,
+    on High, while the key light is the sun, through every visible, uncurtained window the
+    sun shines in through (`beamDirection`). The beam runs from the glass to the floor, the
+    room's outline (`exitDistance` against the footprint polygon, so a low sun's dust never
+    hangs outside a wall the cutaway hides) or 3 m. A mote wanders and slowly sinks, fading
+    out at the bottom and in at the top so the wrap never pops. It does not cast, write
+    depth or take clicks.
+  · **Not built, deliberately: a slow camera drift.** It fights the orbit controls the
+    moment someone reaches for them.
 
 ### Studio chrome — where a control lives
 

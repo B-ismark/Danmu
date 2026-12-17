@@ -36,7 +36,7 @@ export default function ModelPage() {
           screen readers — putting it on screen would just repeat the top bar. */}
       <h1 className="sr-only">Your room in 3D</h1>
       <RoomSlot />
-      <CanvasVeil building={!drawn} />
+      <CanvasVeil building={!drawn} materials />
 
       {/* ONE tool cluster, top-centre. This tab had four occupied corners plus the
           bottom centre; the slots are CanvasChrome's now, and both tabs use them. */}

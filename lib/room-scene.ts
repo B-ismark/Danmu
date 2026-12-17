@@ -17,6 +17,7 @@ import { hasOverride, type TransformOverrides } from './transforms';
 import { riderRelation, riderYs, resolveScene, type RiderRelation, type SceneContext } from './rider-height';
 import type { ScenePart } from './scene-spec';
 import { decorBlockersBySurface, type DecorBlocker } from './decor';
+import { backlitCurtains, hiddenWindows } from './curtain-cover';
 
 export type { TransformOverrides } from './transforms';
 export { resolvePart, resolveParts } from './transforms';
@@ -185,4 +186,50 @@ function decorBlockerKeys(
   lastDecorKey = args;
   lastDecorValue = out;
   return out;
+}
+
+export type CurtainCover = { hidden: ReadonlySet<string>; backlit: ReadonlySet<string> };
+let coverMemo: { key: readonly unknown[]; value: CurtainCover } | null = null;
+
+/** Which windows a curtain hides and which curtains have a window behind them
+ *  (`lib/curtain-cover.ts`), for one window or curtain. The answer is computed inside the
+ *  store selector against a single-entry memo, so every pane rendered for one scene shares
+ *  one computation, and a pane re-renders only when its OWN answer flips — not on every
+ *  commit to any piece's transform, which is what subscribing to the maps would cost. */
+export function useWindowHidden(windowId: string | undefined): boolean {
+  const parts = useScene((s) => s.parts);
+  const roomHeight = useScene((s) => s.room.height);
+  return useStudio((s) => windowId !== undefined && coverFromStudio(parts, roomHeight, s).hidden.has(windowId));
+}
+
+/** Whether a curtain has a window behind it: see `useWindowHidden`. */
+export function useCurtainBacklit(curtainId: string): boolean {
+  const parts = useScene((s) => s.parts);
+  const roomHeight = useScene((s) => s.room.height);
+  return useStudio((s) => coverFromStudio(parts, roomHeight, s).backlit.has(curtainId));
+}
+
+type StudioSlices = Pick<ReturnType<typeof useStudio.getState>, 'positions' | 'rotations' | 'dims' | 'parentIds' | 'hidden'>;
+const coverFromStudio = (parts: ReturnType<typeof useScene.getState>['parts'], roomHeight: number, s: StudioSlices) =>
+  curtainCoverFor(parts, roomHeight, s.positions, s.rotations, s.dims, s.parentIds, s.hidden);
+
+/** The memo behind those hooks: one entry, keyed by the identity of the store slices it
+ *  reads. Exported for a test. */
+export function curtainCoverFor(...key: Parameters<typeof coverOf>): CurtainCover {
+  if (!coverMemo || key.some((k, i) => k !== coverMemo!.key[i])) coverMemo = { key, value: coverOf(...key) };
+  return coverMemo.value;
+}
+
+function coverOf(
+  parts: ReturnType<typeof useScene.getState>['parts'],
+  roomHeight: number,
+  positions: ReturnType<typeof useStudio.getState>['positions'],
+  rotations: ReturnType<typeof useStudio.getState>['rotations'],
+  dims: ReturnType<typeof useStudio.getState>['dims'],
+  parentIds: ReturnType<typeof useStudio.getState>['parentIds'],
+  hidden: ReturnType<typeof useStudio.getState>['hidden'],
+): CurtainCover {
+  // only what is drawn: a curtain toggled out of view hides nothing and glows at nothing
+  const scene = resolveScene(parts, { positions, rotations, dims }, { parentIds, roomHeight }).filter((p) => !hidden[p.id]);
+  return { hidden: hiddenWindows(scene), backlit: backlitCurtains(scene) };
 }

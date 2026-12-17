@@ -13,6 +13,11 @@ import { Euler, Line3, Matrix4, Plane, Quaternion, Vector3 } from 'three';
 import {
   bedForm,
   curtainCloth,
+  curtainPanels,
+  curtainRings,
+  CURTAIN_PAIR_GAP,
+  CURTAIN_PAIR_MIN_M,
+  CURTAIN_TOP_DROP,
   CUSHION_MESH,
   CUSHION_SINK,
   garmentKind,
@@ -433,6 +438,67 @@ describe('curtainCloth — the folds stay inside the curtain', () => {
   });
 });
 
+describe('curtainCloth — hangs like a curtain', () => {
+  const verts = (m: { positions: readonly number[] }) => Array.from({ length: m.positions.length / 3 }, (_, k) => [m.positions[3 * k], m.positions[3 * k + 1], m.positions[3 * k + 2]] as const);
+  it('a wide curtain is a pair meeting in the middle with a gap; a narrow one is one panel', () => {
+    const pair = curtainPanels([1800, 80, 2200], 12);
+    expect(pair).toHaveLength(2);
+    expect(pair[0].x1).toBeCloseTo(-CURTAIN_PAIR_GAP / 2, 9);
+    expect(pair[1].x0).toBeCloseTo(CURTAIN_PAIR_GAP / 2, 9);
+    expect(verts(curtainCloth([1800, 80, 2200], 12)).some(([x]) => Math.abs(x) < CURTAIN_PAIR_GAP / 2 - 1e-9)).toBe(false);
+    expect(curtainPanels([CURTAIN_PAIR_MIN_M * 1000 - 1, 80, 2200], 8)).toHaveLength(1);
+  });
+  it('folds differ in width and depth, the deepest at full depth', () => {
+    for (const p of curtainPanels([2400, 100, 2400], 16)) {
+      const widths = p.folds.slice(1).map((x, i) => x - p.folds[i]);
+      expect(Math.max(...widths) / Math.min(...widths)).toBeGreaterThan(1.1);
+      expect(Math.max(...p.depth)).toBeCloseTo(1, 9);
+      expect(Math.min(...p.depth)).toBeLessThan(0.95);
+      expect(p.folds[0]).toBe(p.x0);
+      expect(p.folds[p.folds.length - 1]).toBe(p.x1);
+    }
+  });
+  it('rings sit where the cloth crosses the rod line at its top, one at every fold edge', () => {
+    const dim = [1800, 80, 2200];
+    const m = curtainCloth(dim, 12);
+    const top = 1.1 - CURTAIN_TOP_DROP;
+    const rings = curtainRings(dim, 12);
+    expect(rings.length).toBe(curtainPanels(dim, 12).reduce((n, p) => n + p.folds.length, 0));
+    for (const x of rings) {
+      const v = verts(m).find(([vx, vy]) => Math.abs(vx - x) < 1e-9 && Math.abs(vy - top) < 1e-9);
+      expect(v).toBeDefined();
+      expect(Math.abs(v![2])).toBeLessThan(1e-9);
+    }
+  });
+  it('gathered tight in the header, fullest at the hem, and the folds wander off the vertical', () => {
+    const dim = [1600, 120, 2400];
+    const vs = verts(curtainCloth(dim, 10));
+    const zAt = (y: number) => vs.filter(([, vy]) => Math.abs(vy - y) < 1e-9).map(([, , z]) => z);
+    const ys = [...new Set(vs.map(([, y]) => y))].sort((a, b) => a - b);
+    const hem = zAt(ys[0]);
+    const head = zAt(ys[ys.length - 2]);
+    const mid = zAt(ys[Math.floor(ys.length / 2)]);
+    const peak = (zs: number[]) => Math.max(...zs.map(Math.abs));
+    expect(peak(head)).toBeLessThan(peak(hem) * 0.7);
+    // not one profile scaled: the hem's crests are not where the middle's are
+    const dot = hem.reduce((a, z, i) => a + z * mid[i], 0);
+    const corr = dot / Math.sqrt(hem.reduce((a, z) => a + z * z, 0) * mid.reduce((a, z) => a + z * z, 0));
+    expect(corr).toBeLessThan(0.99);
+    expect(corr).toBeGreaterThan(0.5);
+  });
+  it('a panel hangs flatter at its edges than in its middle', () => {
+    const dim = [1600, 120, 2400];
+    const vs = verts(curtainCloth(dim, 10));
+    const [p] = curtainPanels(dim, 10);
+    const xs = [...new Set(vs.map(([x]) => x))].filter((x) => x >= p.x0 && x <= p.x1).sort((a, b) => a - b);
+    const peakAt = (x: number) => Math.max(...vs.filter(([vx]) => vx === x).map(([, , z]) => Math.abs(z)));
+    const all = Math.max(...xs.map(peakAt));
+    // the hemmed edge hangs nearly in the rod's plane, however the folds beside it drift
+    expect(peakAt(xs[0])).toBeLessThan(all * 0.1);
+    expect(peakAt(xs[xs.length - 1])).toBeLessThan(all * 0.1);
+  });
+});
+
 describe('garments and shoes', () => {
   it('a long garment is a dress or a coat, a short one a shirt or trousers, and every kind hangs', () => {
     const long = new Set(Array.from({ length: 64 }, (_, t) => garmentKind(true, t)));
@@ -472,5 +538,70 @@ describe('garments and shoes', () => {
       });
     }
     expect([...kinds].sort()).toEqual([...SHOE_KINDS].sort());
+  });
+});
+
+describe('every cloth mesh carries UVs — a normal map draws nothing without them', () => {
+  // three perturbs a normal map along the surface's UV derivatives. A mesh with no `uv`
+  // attribute renders its fabric weave as nothing, silently, which is what every cushion,
+  // duvet, curtain, garment and shoe did until the builder emitted them.
+  const named: Array<[string, SoftMeshData]> = [
+    ...Object.entries(CUSHION_MESH).map(([k, m]) => [`cushion ${k}`, m] as [string, SoftMeshData]),
+    ...GARMENT_KINDS.map((k) => [`garment ${k}`, GARMENT_MESH[k]] as [string, SoftMeshData]),
+    ...SHOE_KINDS.map((k) => [`upper ${k}`, SHOE_UPPER_MESH[k]] as [string, SoftMeshData]),
+    ...SHOE_KINDS.map((k) => [`lining ${k}`, SHOE_LINING_MESH[k]] as [string, SoftMeshData]),
+    ['sole', SHOE_SOLE_MESH],
+    ['curtain', curtainCloth([1800, 120, 2400], 8)],
+    ['duvet', bedForm({ id: 'uv-bed', dimMM: [1400, 2000, 600] }, bedPillows(1400)).duvet],
+  ];
+
+  it.each(named)('%s: two UVs per vertex, inside [0, 1], spanning it', (_, mesh) => {
+    expect(mesh.uvs.length).toBe((mesh.positions.length / 3) * 2);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const v of mesh.uvs) {
+      expect(Number.isFinite(v)).toBe(true);
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    expect(lo).toBeCloseTo(0, 9);
+    expect(hi).toBeCloseTo(1, 9);
+  });
+});
+
+describe('UVs follow the sample values, and reach the GPU geometry', () => {
+  it('a curtain: u is x across the width, v is y up the drop — not swapped', () => {
+    const dim = [1800, 120, 2400];
+    const m = curtainCloth(dim, 8);
+    const w = dim[0] / 1000;
+    let ylo = Infinity;
+    let yhi = -Infinity;
+    for (let i = 1; i < m.positions.length; i += 3) {
+      ylo = Math.min(ylo, m.positions[i]);
+      yhi = Math.max(yhi, m.positions[i]);
+    }
+    for (let k = 0; k < m.positions.length / 3; k++) {
+      expect(m.uvs[2 * k]).toBeCloseTo((m.positions[3 * k] + w / 2) / w, 9);
+      expect(m.uvs[2 * k + 1]).toBeCloseTo((m.positions[3 * k + 1] - ylo) / (yhi - ylo), 9);
+    }
+  });
+
+  it('a cushion: u is spaced by value, so it is NOT even where the samples crowd', () => {
+    // The cushion grid is sin-spaced toward its seam. Index-based UVs would step evenly;
+    // value-based ones step more finely near the ends than in the middle.
+    const uvs = CUSHION_MESH.pillow.uvs;
+    const row: number[] = [];
+    for (let k = 0; k < 19; k++) row.push(uvs[2 * k]);
+    const first = row[1] - row[0];
+    const middle = row[10] - row[9];
+    expect(first).toBeLessThan(middle * 0.2);
+  });
+
+  it('geometryOf hands three a uv attribute', async () => {
+    const { geometryOf } = await import('../components/three/Box');
+    const g = geometryOf(CUSHION_MESH.box);
+    const uv = g.getAttribute('uv');
+    expect(uv).toBeDefined();
+    expect(uv.count).toBe(g.getAttribute('position').count);
   });
 });

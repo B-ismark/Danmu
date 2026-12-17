@@ -439,9 +439,10 @@ describe('what a shape actually occupies, against the one box every consumer rea
     // `ovalMirrorForm` build the frame inside `dimMM` and set the glass at or behind its
     // face, and both measure 1.00/1.00/1.00.
     window: [1.1, 2.0, 1.11],
-    // A rug is 5 mm of declared thickness and 21 mm of drawn pile plus its border. The ratio
-    // is 4.2 and the absolute error is 16 mm, which is the case for reading BOTH columns.
-    rug: [1.0, 1.0, 4.2],
+    // A rug is 5 mm of declared thickness and 18.2 mm of drawn pile and its woven top. The
+    // ratio is 3.64 and the absolute error is 13 mm, which is the case for reading BOTH
+    // columns. Its fringe lies inside the declared length, so the footprint is exact.
+    rug: [1.0, 1.0, 3.64],
     // **`fan` was pinned here at [0.82, 0.95, 1.0] and it was never a size defect.** Three
     // blades at 0/120/240 have an asymmetric REST bbox — x runs -319.3 to +500.0, giving
     // 819.3 — and `measure` was reading the rest pose for a shape that spins. The helper

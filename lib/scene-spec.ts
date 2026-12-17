@@ -2131,8 +2131,9 @@ function seededRand(s: string): () => number {
 export type PropBox = { pos: [number, number, number]; size: [number, number, number]; tone: number };
 
 /** One box of a shoe on a rack: its sole, or the upper standing on it, and which kind of
- *  shoe it is, in its tier's frame. */
-export type ShoeBox = PropBox & { tier: number; sole: boolean; kind: ShoeKind };
+ *  shoe it is, in its tier's frame. `side` is which of the pair: -1 the left shoe (at -x),
+ *  1 the right. */
+export type ShoeBox = PropBox & { tier: number; sole: boolean; kind: ShoeKind; side: -1 | 1 };
 
 /** How far a shoe rack's tiers lean back, radians. Shared with `ShoeRackGeo`, which
  *  tilts each tier group by it, so the shoes and the slats lean together. */
@@ -2185,15 +2186,15 @@ export function shoeRow(part: { id: string; dimMM: readonly number[] }): ShoeBox
       const want = shoe === 'boot' ? 0.24 : shoe === 'trainer' ? 0.1 : 0.06;
       const sh = Math.min(want, room);
       const cx = -used / 2 + i * pitch + pairW / 2;
-      for (const side of [-1, 1]) {
+      for (const side of [-1, 1] as const) {
         const x = cx + side * (shoeW / 2 + 0.006);
         const soleH = Math.min(0.018, sh * 0.3);
-        out.push({ tier: t, sole: true, kind: shoe, tone, pos: [x, slatTop + soleH / 2, 0], size: [shoeW, soleH, len] });
+        out.push({ tier: t, sole: true, kind: shoe, tone, side, pos: [x, slatTop + soleH / 2, 0], size: [shoeW, soleH, len] });
         // The upper stands on the sole and a hair inside its edge all round, so the sole
         // shows as a welt; its shape — a boot's shaft, a trainer's collar, a loafer's low
         // vamp — is `lib/soft-goods.ts`'s, drawn inside this box.
         const upH = sh - soleH;
-        out.push({ tier: t, sole: false, kind: shoe, tone, pos: [x, slatTop + soleH + upH / 2, 0], size: [shoeW * 0.94, upH, len * 0.97] });
+        out.push({ tier: t, sole: false, kind: shoe, tone, side, pos: [x, slatTop + soleH + upH / 2, 0], size: [shoeW * 0.94, upH, len * 0.97] });
       }
     }
   }

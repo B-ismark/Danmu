@@ -18,6 +18,9 @@ import { supportsDecor, autoSurfaceDecor, type ScenePart } from '@/lib/scene-spe
 import { arrangeDecor, decorSpec, type DecorSpec } from '@/lib/decor';
 import { DECOR } from '@/lib/scene-palette';
 import { PlantBody } from './DynamicPart';
+import { Flicker } from './Motion';
+import { useStudio } from '@/lib/store';
+import { sunAt } from '@/lib/lighting-moods';
 
 const NOPICK = () => {};
 
@@ -28,7 +31,7 @@ const { book: BOOK_C, pot: POT_C, vase: VASE_C, pillow: PILLOW_C } = DECOR;
 const pick = <T,>(set: readonly T[], tone: number) => set[Math.floor(tone * set.length) % set.length];
 
 // ─── ornament primitives (non-pickable) ──────────────────────────────────────
-function Prop({ spec }: { spec: DecorSpec }) {
+function Prop({ spec, lit }: { spec: DecorSpec; lit: boolean }) {
   switch (spec.kind) {
     case 'books': {
       let y = 0;
@@ -66,7 +69,7 @@ function Prop({ spec }: { spec: DecorSpec }) {
     case 'plant':
       // The same plant as the floor-standing one, at tabletop size — `plantForm` draws
       // it at the size it is given, so this is not a scaled-down copy.
-      return <PlantBody dimMM={[spec.w * 1000, spec.w * 1000, spec.h * 1000]} pot={pick(POT_C, spec.tone)} noPick />;
+      return <PlantBody dimMM={[spec.w * 1000, spec.w * 1000, spec.h * 1000]} pot={pick(POT_C, spec.tone)} seed={spec.tone} noPick />;
     case 'bowl':
       return (
         <mesh position={[0, 0.025, 0]} raycast={NOPICK} castShadow>
@@ -74,19 +77,27 @@ function Prop({ spec }: { spec: DecorSpec }) {
           <meshStandardMaterial color={pick(VASE_C, spec.tone)} roughness={0.5} />
         </mesh>
       );
-    case 'candle':
+    case 'candle': {
+      const flame = (
+        <mesh position={[0, 0.014, 0]} scale={[1, 1.7, 1]} raycast={NOPICK}>
+          <sphereGeometry args={[0.009, 12, 10]} />
+          <meshStandardMaterial color="#FFD27A" emissive="#FF9A3C" emissiveIntensity={0.9} />
+        </mesh>
+      );
       return (
         <group>
           <mesh position={[0, spec.h / 2, 0]} raycast={NOPICK} castShadow>
             <cylinderGeometry args={[spec.r, spec.r, spec.h, 14]} />
             <meshStandardMaterial color={pick(PILLOW_C, spec.tone)} roughness={0.6} />
           </mesh>
-          <mesh position={[0, spec.h + 0.012, 0]} raycast={NOPICK}>
-            <sphereGeometry args={[0.012, 8, 8]} />
-            <meshStandardMaterial color="#FFD27A" emissive="#FF9A3C" emissiveIntensity={0.6} />
-          </mesh>
+          {/* The flame flickers from its base (the wick), so the group sits there and the
+              teardrop rises from it. */}
+          <group position={[0, spec.h, 0]}>
+            {lit ? <Flicker seed={(spec.tone * 7.31) % 1}>{flame}</Flicker> : flame}
+          </group>
         </group>
       );
+    }
   }
 }
 
@@ -99,6 +110,12 @@ export function Dressing({ part }: { part: ScenePart }) {
   // `useDecorBlockers` is built the same way for the same reason.
   const { pos: p, rot: r, dimMM: dm } = usePartTransform(part);
   const blockers = useDecorBlockers(part.id);
+  // A candle is lit after dark, and only a lit flame moves. Gating the flicker on the
+  // hour is what keeps a room with candles idle by day: every `Flicker` keeps the canvas
+  // drawing (Motion.tsx), and decor puts candles in rooms nobody asked to animate.
+  // The sun's height, not the mood's key light: overcast and the gap at dusk have no moon
+  // either, and a candle is lit whenever the sun is down.
+  const lit = useStudio((s) => sunAt(s.hour).elevationDeg <= 0);
 
   const content = useMemo<ReactNode | null>(() => {
     // Only SURFACE decor (tables, shelves, nightstands…). Sofas/beds already
@@ -112,13 +129,13 @@ export function Dressing({ part }: { part: ScenePart }) {
       <group position={[0, dm[2] / 1000, 0]}>
         {placed.map((it) => (
           <group key={it.id} position={[it.x, 0, it.z]}>
-            <Prop spec={decorSpec(it)} />
+            <Prop spec={decorSpec(it)} lit={lit} />
           </group>
         ))}
       </group>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part.category, part.shape, part.id, part.decor, dm[0], dm[1], dm[2], blockers]);
+  }, [part.category, part.shape, part.id, part.decor, dm[0], dm[1], dm[2], blockers, lit]);
 
   if (!content) return null;
   return (

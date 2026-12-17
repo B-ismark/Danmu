@@ -78,7 +78,7 @@ import { SCENE } from '@/lib/scene-palette';
 import { wallApertures, skirtingRuns, type Aperture } from '@/lib/apertures';
 import { wallSegments, footprintBounds } from '@/lib/footprint';
 import { cutAwayWithWall } from '@/lib/near-wall';
-import { floorNormal, floorRoughness } from '@/lib/textures';
+import { floorMaps } from '@/lib/textures';
 
 // Floor board tone. Stays local rather than reading SCENE.floor: that value is
 // the *swatch* the plan view and inspector show for a floor, deliberately a shade
@@ -215,14 +215,19 @@ export function RoomShell() {
       {/* Floor — double-sided so it reads from above and below. */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <shapeGeometry args={[floorShape]} />
+        {/* Boards: 150 mm wide in staggered lengths, each its own tone and grain
+            (`lib/wood-grain.ts` floorField). The map is grey modulation over FLOOR, so a
+            recoloured floor keeps its colour. The roughness map is a multiplier ≤ 1
+            (mean ≈ 0.955), so 0.52 lands near the old floor's ~0.49 effective gloss. */}
         <meshStandardMaterial
           color={FLOOR}
-          roughness={0.92}
+          roughness={0.52}
           metalness={0}
           side={DoubleSide}
-          normalMap={floorNormal()}
+          map={floorMaps().map}
+          normalMap={floorMaps().normalMap}
           normalScale={FLOOR_NORMAL_SCALE}
-          roughnessMap={floorRoughness()}
+          roughnessMap={floorMaps().roughnessMap}
         />
       </mesh>
 

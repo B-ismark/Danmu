@@ -2169,6 +2169,49 @@ inside the box.
 
 ## Look and light
 
+### Realism: wood, glass, books, shoes, clothes, rugs and idle motion — branch `phase1-realism`, UNCOMMITTED, no PR yet
+
+**Rides:** the working tree of `phase1-realism`, not yet committed. This item is here
+ahead of the file's own rule (a commit and a PR first) because the user asked for it;
+re-point it at the PR, then the merge commit, when there is one. Checked so far in
+headless Chromium on SwiftShader at low zoom only. Nothing here has been on a real GPU.
+
+**Where, and what wrong looks like — one stop each.** Use a room on **High** at midday
+(the day strip at 12:48) with a window on the sun's side. Add a bookshelf, shoe rack,
+clothes rail, rug, curtain over the window, plant and wood cabinet from the Library.
+
+- **Opening a room.** Wrong: the previous room or the starter room flashing up before
+  this one; a blank grey canvas with no veil; surfaces appearing flat and gaining their
+  wood grain a moment later (the veil should hold until the maps are in).
+- **Wood** (cabinet, desk, floor). Wrong: grain running ACROSS a long board or up a leg
+  sideways; a leg and a worktop carrying visibly different scales of grain; a visible
+  seam where the tile repeats; a recoloured piece no longer reading as the colour picked.
+- **Glass.** Wrong: the view through the window tinted blue; glass reading as a pale
+  sheet on High. Then draw the curtain fully across: the glass may switch to the plain
+  sheet, and that switch must be **invisible** — any corner of glass showing past the
+  cloth, from any orbit angle, that suddenly looks different is the defect. Pull the
+  curtain 20 cm off the window or hide it (eye icon) and the real glass must return.
+- **Books, shoes, clothes, rug.** Wrong: books poking through the shelf above or out of
+  the front; every book the same colour; laces or a tongue floating above a shoe; shoes
+  of a pair intersecting; stripes or gingham swimming or shimmering at a distance; a long
+  rug's border wider along the sides than across the ends, or its fringe sticking out past
+  the rug's outline in the 2D plan.
+- **Idle motion.** Watch for twenty seconds. Wrong: plants moving in lockstep; a leaf
+  parting from its stem; the curtain's hem swinging INTO the window or through the wall
+  rather than lifting gently into the room (≤ ~6 cm); dust reading as noise, specks
+  outside the sunbeam, or dust visible outside the house with the near wall cut away; any
+  of it at night, or the curtain moving on Fast. View → Display → **Gentle motion** off:
+  everything back at rest at once, nothing frozen mid-swing.
+- **Cost.** With Gentle motion off and nothing selected, the tab should go idle (no GPU
+  activity in the browser's task manager). With it on in a room with no plant, fan, sunny
+  window or backlit curtain, it should also be idle.
+
+**Why eyes:** every number above is pinned by a test in `tests/` (`ambient`,
+`curtain-cover*`, `shelf-books`, `shoe-cloth-dress`, `wood-grain`, `grain-uv`,
+`textures-build`, `material-routing`), and the geometry walker holds the pieces inside
+their declared boxes. None of those tests renders anything, so how they look, how the
+motion feels and whether the glass swap is truly invisible can only be judged by looking.
+
 ### High quality draws its corner shading again, on every GPU — merged to `main` in `2f31b3d` (PR #307), NOT LOOKED AT on a real GPU
 
 **What was wrong, and why it was not a headless quirk.** On **High** (the default), every

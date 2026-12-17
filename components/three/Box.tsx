@@ -24,8 +24,9 @@ import { RoundedBox } from '@react-three/drei';
 // come off the `ThreeElements` map instead.
 import type { ThreeElements } from '@react-three/fiber';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
-import { BufferGeometry, Color, DoubleSide, Euler, Float32BufferAttribute, Matrix4, Quaternion, Vector3, type InstancedMesh } from 'three';
-import { PHYSICAL_SURFACES, SURFACE, type SurfaceKey } from './materials';
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, Float32BufferAttribute, Matrix4, Quaternion, Vector3, type InstancedMesh, type Mesh } from 'three';
+import { GRAINED_SURFACES, needsPhysical, SURFACE, type SurfaceKey } from './materials';
+import { grainOffset, grainUVs } from '@/lib/grain-uv';
 import { Edges } from './strokes';
 import { DETAIL } from '@/lib/scene-palette';
 import { LEAF_MESH, PLANT_STEM_TAPER, type PlantLeaf, type PlantStem } from '@/lib/plant-form';
@@ -85,31 +86,64 @@ export function Box({
   // meshPhysicalMaterial is the heavier shader, so it is used only where the
   // preset actually needs it — cloth, for its sheen. Everything else stays on
   // meshStandardMaterial exactly as before.
-  const material =
-    surface && PHYSICAL_SURFACES.includes(surface) ? (
-      <meshPhysicalMaterial {...matProps} />
-    ) : (
-      <meshStandardMaterial {...matProps} />
-    );
+  const material = needsPhysical(preset) ? <meshPhysicalMaterial {...matProps} /> : <meshStandardMaterial {...matProps} />;
+  const grained = !!surface && GRAINED_SURFACES.includes(surface);
+  const meshRef = useGrain(grained, size, position);
   const outline = edgeOpacity > 0 && (
     <Edges threshold={30} renderOrder={1} color={edgeColor} transparent opacity={edgeOpacity} />
   );
   return (
     <group position={position} rotation={rotation}>
       {minDim < BEVEL_FLOOR ? (
-        <mesh castShadow receiveShadow>
+        <mesh ref={meshRef} castShadow receiveShadow>
           <boxGeometry args={size} />
           {material}
           {outline}
         </mesh>
       ) : (
-        <RoundedBox args={size} radius={radius} smoothness={3} steps={1} castShadow receiveShadow>
+        <RoundedBox ref={meshRef} args={size} radius={radius} smoothness={3} steps={1} castShadow receiveShadow>
           {material}
           {outline}
         </RoundedBox>
       )}
       {children}
     </group>
+  );
+}
+
+/** Lays a grained box's UVs out in metres, grain along its longest side (`lib/grain-uv.ts`).
+ *  Runs after the geometry is built — R3F rebuilds a box's geometry when its args change,
+ *  and the effect re-runs on the same size change, so the UVs always describe the geometry
+ *  that is there. */
+function useGrain(grained: boolean, size: [number, number, number], position: [number, number, number]) {
+  const ref = useRef<Mesh | null>(null);
+  const [w, h, d] = size;
+  const [x, y, z] = position;
+  useLayoutEffect(() => {
+    const g = ref.current?.geometry;
+    if (grained && g) applyGrain(g, [w, h, d], [x, y, z]);
+  }, [grained, w, h, d, x, y, z]);
+  return ref;
+}
+
+/** The write `useGrain` makes, outside React so a test can reach it. A non-indexed
+ *  geometry (RoundedBox) is projected per triangle — see `grainUVs`. */
+export function applyGrain(g: BufferGeometry, size: [number, number, number], position: [number, number, number]) {
+  const pos = g.getAttribute('position');
+  const nor = g.getAttribute('normal');
+  if (!pos || !nor) return;
+  const uv = grainUVs(pos.array, nor.array, size, grainOffset(size, position), g.index === null);
+  g.setAttribute('uv', new BufferAttribute(uv, 2));
+}
+
+/** A surface preset on whichever material implements it — the physical one only when the
+ *  preset needs it (`needsPhysical`). For a hand-built mesh that is not a `Box`. */
+export function SurfaceMaterial({ surface, ...props }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: SurfaceKey }) {
+  const preset = surface ? SURFACE[surface] : undefined;
+  return needsPhysical(preset) ? (
+    <meshPhysicalMaterial {...preset} {...props} />
+  ) : (
+    <meshStandardMaterial {...(preset as ThreeElements['meshStandardMaterial'])} {...(props as ThreeElements['meshStandardMaterial'])} />
   );
 }
 
@@ -181,15 +215,16 @@ type InstancedProps = {
   /** shared albedo. Pass '#ffffff' when items carry their own colour. */
   color: string;
   /** extra material props — normally a SURFACE preset from ./materials. A preset
-   *  carrying `sheen` (cloth) gets `meshPhysicalMaterial`, which is the only one of
-   *  the two that implements it: the curtains were handed `SURFACE.fabric` on a
+   *  carrying a physical-only property (`needsPhysical`: cloth's `sheen`, a satin
+   *  top's `clearcoat`) gets `meshPhysicalMaterial`, the only one of the two that
+   *  implements them: the curtains were handed `SURFACE.fabric` on a
    *  standard material for as long as they existed, and three dropped the sheen
    *  without a word — the most visible cloth in a room, drawn as painted card. */
   surface?: Omit<ThreeElements['meshPhysicalMaterial'], 'color'>;
 };
 
-function InstanceMaterial({ surface, ...base }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: InstancedProps['surface'] }) {
-  return surface && 'sheen' in surface ? (
+export function InstanceMaterial({ surface, ...base }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: InstancedProps['surface'] }) {
+  return needsPhysical(surface) ? (
     <meshPhysicalMaterial {...base} {...surface} />
   ) : (
     <meshStandardMaterial {...(base as ThreeElements['meshStandardMaterial'])} {...(surface as ThreeElements['meshStandardMaterial'])} />
@@ -284,9 +319,10 @@ export function StemInstances({ items, wood, green, noPick }: { items: readonly 
 // through, so `SoftMesh` owns its geometry and disposes it when the mesh changes —
 // sharing a cache there would keep the GPU buffers of every size a drag went by.
 
-function geometryOf(mesh: SoftMeshData): BufferGeometry {
+export function geometryOf(mesh: SoftMeshData): BufferGeometry {
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute([...mesh.positions], 3));
+  g.setAttribute('uv', new Float32BufferAttribute([...mesh.uvs], 2));
   g.setIndex([...mesh.index]);
   g.computeVertexNormals();
   return g;
@@ -336,18 +372,22 @@ export function SoftMesh({
   surface,
   position = [0, 0, 0],
   doubleSide,
+  material,
 }: {
   mesh: SoftMeshData;
   color: string;
   surface?: InstancedProps['surface'];
   position?: [number, number, number];
   doubleSide?: boolean;
+  /** A material element in place of the default one, for a cloth whose look reads the
+   *  room (a curtain glowing with the daylight behind it). */
+  material?: ReactNode;
 }) {
   const geometry = useMemo(() => geometryOf(mesh), [mesh]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <mesh geometry={geometry} position={position} castShadow receiveShadow>
-      <InstanceMaterial color={color} envMapIntensity={0.5} side={doubleSide ? DoubleSide : undefined} surface={surface} />
+      {material ?? <InstanceMaterial color={color} envMapIntensity={0.5} side={doubleSide ? DoubleSide : undefined} surface={surface} />}
     </mesh>
   );
 }

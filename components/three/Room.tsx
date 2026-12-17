@@ -15,6 +15,7 @@ import { useScene } from '@/lib/scene-store';
 import { useRoomScene } from '@/lib/room-scene';
 import { dropPlaneConstant, DND_MIME, type Category, type Shape } from '@/lib/scene-spec';
 import { footprintBounds } from '@/lib/footprint';
+import { SunMotes } from './SunMotes';
 import { lightingAt, KEY_DIR, DEFAULT_BEARING_DEG, type KeyLightSpec } from '@/lib/lighting-moods';
 import { shadowFit } from '@/lib/shadow-fit';
 import { bounceIntensity, glazingArea } from '@/lib/bounce';
@@ -24,6 +25,7 @@ import { snapshotFileName } from '@/lib/exports';
 import { addPieceToRoom, planPiece } from '@/lib/add-piece';
 import { dropCarry } from '@/lib/drop-carry';
 import { frameGate } from '@/lib/frame-gate';
+import { prepareTextures, subscribeTextures } from '@/lib/textures';
 import { sayAdded } from '@/components/studio/say-added';
 import { toast } from '@/components/ui/StorageToast';
 import { pickIdsFrom } from '@/lib/pick-through';
@@ -104,6 +106,32 @@ const _snapCss = new Vector2();
  *  has constant `-h`; the floor is the `h = 0` case of that rather than a second rule. */
 const _dropPlane = new Plane(new Vector3(0, 1, 0), 0);
 const Grade = wrapEffect(GradeEffect);
+
+/** Two costs of the materials, settled once per canvas.
+ *
+ *  · The glass pass. A transmissive pane (`GlassMaterial` on "Best looking") makes three
+ *    re-draw the opaque scene into a texture before drawing the pane. Three already skips
+ *    that pass for a frame with no pane in view (it is gated on the frustum-culled render
+ *    list), and `frameloop="demand"` skips frames nothing asked for; what is left is the
+ *    pass itself, drawn here at half resolution — a quarter of the pixels. What is seen
+ *    through a window is sky and a softly refracted room, and at 3% roughness the
+ *    difference is not visible; the cost is.
+ *  · The wood and floor textures. Started at mount so the worker runs while the shaders
+ *    compile, and a redraw is asked for when their bytes land, because with a demand frame
+ *    loop nothing else would draw the room again until the pointer moved. */
+function MaterialBudget() {
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    gl.transmissionResolutionScale = 0.5;
+    invalidate();
+  }, [gl, invalidate]);
+  useEffect(() => {
+    prepareTextures();
+    return subscribeTextures(() => invalidate());
+  }, [invalidate]);
+  return null;
+}
 
 /** Calls `onFrame` once, when the first frame is drawn: the canvas veil stays up
  *  until then, because between the WebGL context arriving and the first frame is
@@ -423,6 +451,7 @@ export function Room({
       <SceneCapture composer={hi ? composer : null} />
       <DropConnector apiRef={dropApi} />
       <DropGhost />
+      <MaterialBudget />
       <FirstFrame onFrame={onFirstFrame} />
     </Canvas>
     <DropGhostSay />
@@ -541,6 +570,8 @@ function Daylight({ hi, quality }: { hi: boolean; quality: Quality }) {
           honest picture of a room at dusk. It is OUT there, not gone: intensity 0,
           still mounted, for the shader-program reason given at `lastKey` above. */}
       <KeyLight intensity={key.intensity} color={key.color} cast={hi} dir={key.dir} />
+      {/* dust hanging in each sunlit window's beam — by day, on 'high' only */}
+      {hi && key.body === 'sun' && <SunMotes dir={key.dir} intensity={key.intensity} color={key.color} />}
       <directionalLight position={[-4, 3, -5]} intensity={L.fill.intensity} color={L.fill.color} />
       {/* Interreflection, which a shadow-mapped rasteriser does not compute: soft,
           shadowless, the key's own colour, sized by the glass it came through. (An

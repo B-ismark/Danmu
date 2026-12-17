@@ -68,10 +68,12 @@ export type WalkReport = {
 
 /** Wrappers that animate their children without displacing them at rest.
  *  Descend into `children`; do not call, because they use `useFrame`. */
-const ANIMATION_WRAPPERS = new Set(['Sway', 'Spin']);
+const ANIMATION_WRAPPERS = new Set(['Sway', 'Spin', 'Billow']);
 
-/** Renders no geometry — lights only. Declared rather than skipped by accident. */
-const NO_GEOMETRY = new Set(['PartLight']);
+/** Renders no geometry — a light, or a material component that picks which material to
+ *  draw (and may read the store, so must not be called here). Declared rather than
+ *  skipped by accident. */
+const NO_GEOMETRY = new Set(['PartLight', 'SurfaceMaterial', 'GlassMaterial']);
 
 const _e = new Euler();
 const _v = new Vector3();

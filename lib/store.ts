@@ -93,6 +93,9 @@ type StudioState = {
   quality: Quality;
   /** auto set-dressing — decorative props on furniture surfaces */
   dressed: boolean;
+  /** Idle motion — a plant's sway, a curtain lifting, a fan turning, dust in a sunbeam.
+   *  On by default; prefers-reduced-motion stills it whatever this says (Motion.tsx). */
+  ambient: boolean;
   /** Snap granularity for the gizmo. 'off' = free move, 'fine' = 10mm / 15°,
    *  'coarse' = 50mm / 45° (see SNAP in components/three/Draggable.tsx, which
    *  owns the real increments). Default is fine — coarse is too chunky for
@@ -182,6 +185,7 @@ type StudioState = {
   /** Wrapped into [0, 24), so a drag past midnight is a time and not an error. */
   setHour: (h: number) => void;
   setQuality: (q: Quality) => void;
+  toggleAmbient: () => void;
   toggleDressed: () => void;
   frameSelected: () => void;
   toggleHidden: (id: string) => void;
@@ -217,6 +221,7 @@ const STUDIO_PREFS = [
   'lighting',
   'quality',
   'dressed',
+  'ambient',
   'snapMode',
   'showGrid',
   'railLeftOpen',
@@ -279,6 +284,7 @@ export const useStudio = create<StudioState>()(
   // adds pieces nobody placed. Bumping `STUDIO_PREFS_VERSION` migrates the `true`
   // an older build wrote as the default, which the user never chose.
   dressed: false,
+  ambient: true,
   catalogOpen: false,
   swapPartId: null,
   frameSelectedToken: 0,
@@ -379,6 +385,7 @@ export const useStudio = create<StudioState>()(
   setLighting: (l) => set({ lighting: l }),
   setHour: (h) => set({ hour: Number.isFinite(h) ? wrapHour(h) : DEFAULT_HOUR }),
   setQuality: (q) => set({ quality: q }),
+  toggleAmbient: () => set((s) => ({ ambient: !s.ambient })),
   toggleDressed: () => set((s) => ({ dressed: !s.dressed })),
   loadTransforms: (data) =>
     set({ positions: data.positions ?? {}, rotations: data.rotations ?? {}, dims: data.dims ?? {} }),

@@ -70,6 +70,16 @@ export const DETAIL = {
   mattress: '#E8D5B0',
   /** Antique brass — a curtain's rod and finials. */
   brass: '#8A6D44',
+  /** A book's page block, the cream showing along its head and fore-edge. */
+  pages: '#EDE4CF',
+  /** Gilt — the bands tooled across some book spines. */
+  gilt: '#B8954A',
+  /** The black of the other bands on a book spine. */
+  bookBand: '#1E1B18',
+  /** A trainer's midsole, the pale band between its upper and the ground. */
+  midsole: '#ECE6DA',
+  /** A trainer's laces. */
+  lace: '#F4F1EA',
   /** The dark inside of a shoe, at the floor of its opening. */
   lining: '#2A2420',
   /** An appliance's smoked glass — a microwave's window, a washing machine's porthole. */
@@ -122,7 +132,7 @@ export const DECOR = {
   /** Book spines. Two lists once: `Dressing`'s stack of six and
    *  `BookshelfGeo`'s row of eight, so the books ON a shelf and the books
    *  BESIDE it were different books. */
-  book: ['#7A2A2A', '#2A4A7A', '#5D3820', '#A88A4A', '#3A5A3A', '#6A3A6A', '#8A6A2A', '#3A6A6A'],
+  book: ['#7A2A2A', '#2A4A7A', '#5D3820', '#A88A4A', '#3A5A3A', '#6A3A6A', '#8A6A2A', '#3A6A6A', '#E6DCC6', '#1F2326', '#C2683F', '#9DB0A0', '#D9B44A', '#4A5A78'],
   pot: ['#B5774D', '#C9B79C', '#3E5A52', '#8A8A86'],
   vase: ['#D9CFC0', '#6E8C84', '#B5734D', '#2E2A26'],
   pillow: ['#C9A98E', '#8FA98C', '#C57B53', '#3F5670', '#D6C7AE'],
