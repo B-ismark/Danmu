@@ -25,12 +25,15 @@ import { entranceComponents, floorBlockers } from '@/lib/clearance';
 import { buildClearanceField, FREE_CELL } from '@/lib/clearance-field';
 import { fieldContours, roundedPath, simplifyLoop, SIMPLIFY_CELLS } from '@/lib/field-contour';
 import { accessZones, type ZoneSide } from '@/lib/layout-rules';
-import { footFromPart, obbExtentAlong, rayToBoundary } from '@/lib/geometry';
+import { footFromPart, obbExtentAlong, pointInPoly, rayToBoundary } from '@/lib/geometry';
+import { isPickingColor, setPickHover, usePickHover } from '@/lib/eyedropper';
+import { pickColor } from './Eyedropper';
 import { footOutlineLocal } from '@/lib/foot-cells';
 import { hitsAt, hitsInRect, nextInCycle, planPaintOrder, type CycleState } from '@/lib/plan-hit';
+import { wallUnderPress } from '@/lib/menu-target';
 import { wallSegments, footprintBounds } from '@/lib/footprint';
 import { wallLabelFor } from '@/lib/wall-label';
-import { moveWallCarrying, wallAttachments } from '@/lib/wall-actions';
+import { endWallGesture, moveWallCarrying, wallAttachments } from '@/lib/wall-actions';
 import {
   resolvePlacement,
   snapSteps,
@@ -52,7 +55,7 @@ import { addPieceToRoom } from '@/lib/add-piece';
 import { sayAdded } from '@/components/studio/say-added';
 import { removeParts, studioSurfaceFocused } from './KeyboardShortcuts';
 import { announce } from '@/lib/announce';
-import { openPickMenu, openSceneMenu } from './SceneContextMenu';
+import { openPickMenu, openSceneMenu, openWallMenu } from './SceneContextMenu';
 import {
   DIM_BACKDROP_ABOVE,
   DIM_RULER_OFFSET,
@@ -1004,6 +1007,16 @@ export const PlanView = forwardRef<PlanViewHandle, {
     // with nothing in the console.
     if (beginAltPick(e)) return;
 
+    // The eyedropper, on the floor. Pieces and walls claim their own presses (and
+    // pick there), so what reaches here inside the outline is the floor; a press
+    // outside it is the grey margin, which has no colour, so the mode stays on.
+    if (isPickingColor() && e.button === 0) {
+      e.preventDefault();
+      const w = svgToWorld(e);
+      if (pointInPoly(w.x, w.z, ROOM_DYN.footprint)) pickColor({ kind: 'floor' });
+      return;
+    }
+
     // Touch: one finger pans, two fingers pinch. There are no modifier keys on a
     // touch screen, so the desktop gestures below are unreachable there.
     if (e.pointerType === 'touch') {
@@ -1068,6 +1081,9 @@ export const PlanView = forwardRef<PlanViewHandle, {
   }
 
   function onPointerDown(e: React.PointerEvent, id: string, mode: 'translate' | 'rotate') {
+    // The right button opens the menu (which selects the piece itself) and never
+    // starts a drag — see `onWallPointerDown`.
+    if (e.button === 2) return;
     // Space held = the press belongs to the pan. Left unstopped so it reaches the
     // svg's own handler, which is where panning starts.
     if (useStudio.getState().panKeyHeld) return;
@@ -1078,6 +1094,13 @@ export const PlanView = forwardRef<PlanViewHandle, {
       return;
     }
     e.stopPropagation();
+    // The eyedropper: this press picks the piece's own colour for the selection —
+    // it neither selects the piece nor starts a drag.
+    if (isPickingColor()) {
+      e.preventDefault();
+      pickColor({ kind: 'part', id });
+      return;
+    }
     // Shift adds to (or removes from) the selection, matching the 3D tab. A piece
     // toggled into a set must not also become the thing a drag moves, so this
     // returns before the drag bookkeeping below.
@@ -1157,6 +1180,11 @@ export const PlanView = forwardRef<PlanViewHandle, {
     const w = svgToWorld(e);
     const next = hitsAt(w.x, w.z, visible)[0] ?? null;
     if (useStudio.getState().hoveredPartId !== next) setHovered(next);
+    // The sampler card's preview: a wall claims it on enter/leave; otherwise the
+    // floor, inside the outline.
+    if (isPickingColor() && usePickHover.getState().source?.kind !== 'wall') {
+      setPickHover(pointInPoly(w.x, w.z, ROOM_DYN.footprint) ? { kind: 'floor' } : null);
+    }
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -1254,7 +1282,19 @@ export const PlanView = forwardRef<PlanViewHandle, {
   }
 
   function onWallPointerDown(e: React.PointerEvent, index: number) {
+    // The right button is the menu's, never a drag. It used to start one: the
+    // press captured the pointer and set `wallDragRef`, and on a platform that
+    // raises `contextmenu` on the press the release went to the menu instead, so
+    // the drag was never ended and hover froze — the next right-click on a TV
+    // opened the WALL's menu, because the plan no longer knew the TV was there.
+    if (e.button === 2) return;
     e.stopPropagation();
+    // A press on a wall while picking takes its paint and moves nothing.
+    if (isPickingColor()) {
+      e.preventDefault();
+      pickColor({ kind: 'wall', index });
+      return;
+    }
     setSelectedWall(index);
     setDragging(WALL_DRAG_ID);
     (e.target as Element).setPointerCapture?.(e.pointerId);
@@ -1308,7 +1348,17 @@ export const PlanView = forwardRef<PlanViewHandle, {
     }
     if (wallDragRef.current) {
       wallDragRef.current = null;
+      endWallGesture();
       setDragging(null);
+      // The press focused the wall's `<g>`, and a drag that grew or removed a step
+      // renumbered the walls under it — so the focus ring would be left on whichever
+      // wall now holds the old number. Hand it to the wall the selection followed.
+      const now = useStudio.getState().selectedWall;
+      const svg = svgRef.current;
+      const held = document.activeElement?.getAttribute('data-wall');
+      if (now !== null && svg && held != null && Number(held) !== now) {
+        requestAnimationFrame(() => svg.querySelector<SVGGElement>(`[data-wall="${now}"]`)?.focus());
+      }
       (e.target as Element).releasePointerCapture?.(e.pointerId);
     }
     if (panRef.current) {
@@ -1486,6 +1536,14 @@ export const PlanView = forwardRef<PlanViewHandle, {
     setSelectedWall(index);
     const applied = moveWallCarrying(index, out);
     force((v) => v + 1);
+    // A nudge that grew a step, or took one away, renumbers the walls, and the
+    // selection follows the wall — so focus has to follow it too, or the next
+    // arrow press moves whichever wall now holds the old number.
+    const now = useStudio.getState().selectedWall;
+    if (now !== null && now !== index) {
+      const svg = (e.currentTarget as SVGGElement).ownerSVGElement;
+      requestAnimationFrame(() => svg?.querySelector<SVGGElement>(`[data-wall="${now}"]`)?.focus());
+    }
     // Only when it MOVED. This announced the move and the room's new size on every
     // press, including the ones the room clamp refused — so a wall held at its
     // limit reported a move it had not made, and repeated the same unchanged size
@@ -1614,7 +1672,24 @@ export const PlanView = forwardRef<PlanViewHandle, {
           // stack goes with it, for the "Select what's here" row — the picker's
           // no-modifier route, and the only one a touch screen has.
           const w = svgToWorldAt(e.clientX, e.clientY);
-          openSceneMenu(e.clientX, e.clientY, useStudio.getState().hoveredPartId, hitsAt(w.x, w.z, visible));
+          const hovered = useStudio.getState().hoveredPartId;
+          // A TV, window or door is drawn ON its wall's line, above the wall's own
+          // hit target, so a right-click on the plaster behind it opened the TV —
+          // or, with no hover yet, the room. `wallUnderPress` splits the stretch at
+          // the room's outline: the far side is the wall's, the room side the
+          // piece's. `band` is the hit line's half-width (16 px wide) in metres.
+          // A touch long-press arrives with no hover (nothing moved over the canvas
+          // first), so the piece under the press is asked for directly — otherwise
+          // a sofa near a wall handed its press to the wall.
+          const stack = hitsAt(w.x, w.z, visible);
+          const target = hovered ?? stack[0] ?? null;
+          const piece = target ? (visible.find((p) => p.id === target) ?? null) : null;
+          const wall = wallUnderPress(ROOM_DYN.footprint, w.x, w.z, (8 * k) / SCALE, piece);
+          if (wall) {
+            openWallMenu(e.clientX, e.clientY, wall.index, wall.t);
+            return;
+          }
+          openSceneMenu(e.clientX, e.clientY, target, stack);
         }}
         onWheel={onWheel}
         style={{ width: '100%', height: '100%', maxWidth: 1100, touchAction: 'none', cursor: panRef.current ? 'grabbing' : panKey ? 'grab' : 'default' }}
@@ -1708,10 +1783,29 @@ export const PlanView = forwardRef<PlanViewHandle, {
                 key={`wall-${i}`}
                 tabIndex={0}
                 role="button"
-                aria-label={`${label}. Arrow keys move it.`}
+                aria-label={`${label}. Arrow keys move it; right-click for its menu.`}
                 style={{ cursor: 'grab', outline: 'none' }}
                 onPointerDown={(e) => onWallPointerDown(e, i)}
+                onPointerEnter={() => {
+                  if (isPickingColor()) setPickHover({ kind: 'wall', index: i });
+                }}
+                onPointerLeave={() => {
+                  const was = usePickHover.getState().source;
+                  if (was?.kind === 'wall' && was.index === i) setPickHover(null);
+                }}
                 onKeyDown={(e) => onWallKeyDown(e, i, label)}
+                onContextMenu={(e) => {
+                  // The wall's own menu — paint it, put an opening in it, move it,
+                  // split or join it — instead of the room's.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const w = svgToWorldAt(e.clientX, e.clientY);
+                  const dx = b[0] - a[0];
+                  const dz = b[1] - a[1];
+                  const t = ((w.x - a[0]) * dx + (w.z - a[1]) * dz) / (dx * dx + dz * dz || 1);
+                  openWallMenu(e.clientX, e.clientY, i, t);
+                }}
+                data-wall={i}
                 onFocus={() => setFocusKey(`wall:${i}`)}
                 onBlur={() => setFocusKey(null)}
               >

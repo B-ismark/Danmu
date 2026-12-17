@@ -41,6 +41,7 @@ import { TransformControls } from '@react-three/drei';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { Group, Mesh, Plane, Vector3 } from 'three';
 import { gestureOwnedByOther, useStudio } from '@/lib/store';
+import { isPickingColor } from '@/lib/eyedropper';
 import { clearDragClick, suppressClickAfterDrag } from '@/lib/drag-click';
 import { claimPressForGizmo, clearGizmoClick, holdPress, releasePress } from '@/lib/gizmo-press';
 import { useScene } from '@/lib/scene-store';
@@ -78,6 +79,7 @@ import { Wobble } from './Wobble';
 import { isStroke } from './strokes';
 import { playSound } from '@/lib/sound';
 import { fitPartDims } from '@/lib/made-piece';
+import { rehangForResize } from '@/lib/mount-resize';
 
 // Touch pick-up: dwell time, and how far the finger may drift while dwelling
 // before we decide it is a camera gesture and let go.
@@ -695,7 +697,14 @@ export function Draggable({ partId, children }: { partId: string; children: Reac
     // A modular made piece keeps whole copies (`fitPartDims`), so the size it is stored
     // at is the size it is drawn at.
     const keptDim = fitPartDims(part, dim);
-    if (keptDim[0] !== heldDim[0] || keptDim[1] !== heldDim[1] || keptDim[2] !== heldDim[2]) setDim(partId, keptDim);
+    if (keptDim[0] !== heldDim[0] || keptDim[1] !== heldDim[1] || keptDim[2] !== heldDim[2]) {
+      // A window stretched deeper re-hangs the curtains over it (lib/mount-resize.ts).
+      // The piece itself is already where the resolve put it, so only the others move.
+      // Read before `setDim`, which is the size the room is compared against.
+      const curtains = rehangForResize(currentRoomScene(), partId, keptDim, footprint, useScene.getState().room.height).filter((m) => m.id !== partId);
+      setDim(partId, keptDim);
+      if (curtains.length > 0) setTransformsFor(curtains);
+    }
 
     // Rigid parenting: dropping ON something IS what creates the relationship;
     // dropping onto the floor (or a refused cycle) breaks it. Established/
@@ -1159,6 +1168,11 @@ export function Draggable({ partId, children }: { partId: string; children: Reac
     // `holdPress` below. Left uncorrected, this comment is an argument for deleting
     // that as redundant plumbing, 45 lines above the code that disproves it.
     e.stopPropagation();
+    // The eyedropper is armed: this press is the start of a PICK, which `Pickable`
+    // answers on the click. Claimed (so the room shell behind it does not pick the
+    // floor instead), but never a drag — a pick that nudged the piece would be a
+    // colour change with a move hidden inside it.
+    if (isPickingColor()) return;
 
     // The gizmo already owns this part's transform — a second finger pressing
     // its mesh body (not the handle) must not start a competing direct-drag

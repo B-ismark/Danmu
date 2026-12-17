@@ -208,7 +208,11 @@ describe('Segmented can lay its options out on more than one row', () => {
     // `minItem` fit one row at the narrowest rail the layout ships (less the section's 16px
     // either side and a scrollbar), and at anything narrower the grid drops to two rows
     // instead of clipping.
-    expect(callers.map((f) => f.replace(/^.*[\\/]components[\\/]/, 'components/').replace(/\\/g, '/'))).toEqual([
+    //
+    // The Floor and Walls sections used it too, for six materials and up to five sizes,
+    // and were moved to dropdowns: a 2×3 grid of words took the height of a whole
+    // section to make a one-word choice. That is pinned in the next test.
+    expect(callers.map((f) => f.replace(/^.*[\\/]components[\\/]/, 'components/').replace(/\\/g, '/')).sort()).toEqual([
       'components/studio/Inspector.tsx',
     ]);
     const insp = codeOnly(readFileSync(root('components', 'studio', 'Inspector.tsx'), 'utf8'));
@@ -217,6 +221,19 @@ describe('Segmented can lay its options out on more than one row', () => {
     const usable = railFloor('rail-right') - 32 - 16;
     expect(3 * min, 'three words fit one row at the narrowest rail').toBeLessThanOrEqual(usable);
     expect(insp, 'and it reflows rather than clips').toMatch(/<Segmented<string>[\s\S]*?\bwrap\b/);
+  });
+});
+
+describe('a long list of finishes is a dropdown, not a grid of buttons', () => {
+  // Reported: material and board width took "all that space" as wrapped button grids.
+  // Two-way choices (grout) stay a segmented toggle; anything longer is a Select.
+  it.each([
+    ['FloorFinishEditor.tsx', ['Select<FloorKind>', 'Select<string>']],
+    ['WallFinishEditor.tsx', ['Select<WallKind>']],
+  ])('%s', (file, selects) => {
+    const src = codeOnly(readFileSync(root('components', 'studio', file), 'utf8'));
+    for (const s of selects) expect(src).toContain(`<${s}`);
+    for (const m of src.matchAll(/<Segmented<(\w+)>/g)) expect(m[1], 'only the two-way grout toggle stays segmented').toBe('Grout');
   });
 });
 
@@ -1073,7 +1090,19 @@ describe('the inspector folds its options away', () => {
   it('has no sheen control', () => {
     // A Finish row (Auto / Matte / Satin / Polished / Metal) sat inside Colour and
     // was removed in review: it changed nothing a person could see.
-    expect(INSPECTOR).not.toMatch(/Finish/);
+    //
+    // This used to forbid the WORD "Finish", which was the cheap form of the rule and
+    // stopped being the right one when a finish that IS visible arrived (painted or
+    // lacquered wood, velvet, bouclé — `lib/part-finish.ts`). What it protects is the
+    // pair: no sheen-only option words, and any finish option the Inspector offers comes
+    // from the list `tests/finish-visibility.test.ts` measures against a ×3 bar — which
+    // the deleted row's satin step fails, and says so.
+    expect(INSPECTOR).not.toMatch(/['"](Matte|Satin|Polished|Gloss|Glossy|Sheen)['"]/);
+    expect(INSPECTOR).not.toMatch(/label:\s*['"](Matte|Satin|Polished)/);
+    const finishSection = /function FinishControls[\s\S]*?\n}\n/.exec(INSPECTOR)?.[0] ?? '';
+    expect(finishSection, 'the Finish section exists and reads its options from the measured lists').toMatch(/WOOD_FINISHES\.map/);
+    expect(finishSection).toMatch(/FABRIC_FINISHES\.map/);
+    expect(finishSection, 'no option is typed in beside them').not.toMatch(/value:\s*['"]/);
   });
 });
 

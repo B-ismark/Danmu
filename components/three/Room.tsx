@@ -14,7 +14,7 @@ import { consumeGizmoClick } from '@/lib/gizmo-press';
 import { useScene } from '@/lib/scene-store';
 import { useRoomScene } from '@/lib/room-scene';
 import { dropPlaneConstant, DND_MIME, type Category, type Shape } from '@/lib/scene-spec';
-import { footprintBounds } from '@/lib/footprint';
+import { footprintBounds, nearestWall } from '@/lib/footprint';
 import { SunMotes } from './SunMotes';
 import { lightingAt, KEY_DIR, DEFAULT_BEARING_DEG, type KeyLightSpec } from '@/lib/lighting-moods';
 import { shadowFit } from '@/lib/shadow-fit';
@@ -25,11 +25,11 @@ import { snapshotFileName } from '@/lib/exports';
 import { addPieceToRoom, planPiece } from '@/lib/add-piece';
 import { dropCarry } from '@/lib/drop-carry';
 import { frameGate } from '@/lib/frame-gate';
-import { prepareTextures, subscribeTextures } from '@/lib/textures';
+import { firstFrameWatch } from '@/lib/first-frame';
 import { sayAdded } from '@/components/studio/say-added';
 import { toast } from '@/components/ui/StorageToast';
-import { pickIdsFrom } from '@/lib/pick-through';
-import { openSceneMenu } from '@/components/studio/SceneContextMenu';
+import { firstSurface, pickIdsFrom } from '@/lib/pick-through';
+import { openSceneMenu, openWallMenu } from '@/components/studio/SceneContextMenu';
 import { RoomShell } from './RoomShell';
 import { WallHandles } from './WallHandles';
 import { DragTag } from './DragTag';
@@ -107,18 +107,13 @@ const _snapCss = new Vector2();
 const _dropPlane = new Plane(new Vector3(0, 1, 0), 0);
 const Grade = wrapEffect(GradeEffect);
 
-/** Two costs of the materials, settled once per canvas.
- *
- *  · The glass pass. A transmissive pane (`GlassMaterial` on "Best looking") makes three
- *    re-draw the opaque scene into a texture before drawing the pane. Three already skips
- *    that pass for a frame with no pane in view (it is gated on the frustum-culled render
- *    list), and `frameloop="demand"` skips frames nothing asked for; what is left is the
- *    pass itself, drawn here at half resolution — a quarter of the pixels. What is seen
- *    through a window is sky and a softly refracted room, and at 3% roughness the
- *    difference is not visible; the cost is.
- *  · The wood and floor textures. Started at mount so the worker runs while the shaders
- *    compile, and a redraw is asked for when their bytes land, because with a demand frame
- *    loop nothing else would draw the room again until the pointer moved. */
+/** The glass pass, settled once per canvas. A transmissive pane (`GlassMaterial` on "Best
+ *  looking") makes three re-draw the opaque scene into a texture before drawing the pane.
+ *  Three already skips that pass for a frame with no pane in view (it is gated on the
+ *  frustum-culled render list), and `frameloop="demand"` skips frames nothing asked for;
+ *  what is left is the pass itself, drawn here at half resolution — a quarter of the
+ *  pixels. What is seen through a window is sky and a softly refracted room, and at 3%
+ *  roughness the difference is not visible; the cost is. */
 function MaterialBudget() {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
@@ -126,31 +121,41 @@ function MaterialBudget() {
     gl.transmissionResolutionScale = 0.5;
     invalidate();
   }, [gl, invalidate]);
-  useEffect(() => {
-    prepareTextures();
-    return subscribeTextures(() => invalidate());
-  }, [invalidate]);
   return null;
 }
 
-/** Calls `onFrame` once, when the first frame is drawn: the canvas veil stays up
- *  until then, because between the WebGL context arriving and the first frame is
- *  shader compilation, and that is the wait a slow device sees as a blank room. */
-function FirstFrame({ onFrame }: { onFrame?: () => void }) {
-  const said = useRef(false);
-  useFrame(() => {
-    if (said.current || !onFrame) return;
-    said.current = true;
-    onFrame();
-  });
+/** Calls `onFrame` once the first frame has been DRAWN, and `onFail` if it threw and
+ *  the loop stopped (`lib/first-frame.ts`). The canvas veil stays up until one of
+ *  them: between the WebGL context arriving and the first frame is shader
+ *  compilation, the wait a slow device sees as a blank room. */
+function FirstFrame({ onFrame, onFail }: { onFrame?: () => void; onFail?: () => void }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const [watch] = useState(() =>
+    firstFrameWatch({
+      drawn: () => onFrame?.(),
+      failed: () => onFail?.(),
+      nudge: () => invalidate(),
+      next: (f) => requestAnimationFrame(f),
+      later: (f, ms) => setTimeout(f, ms),
+    }),
+  );
+  useEffect(() => {
+    const onError = () => watch.error();
+    window.addEventListener('error', onError);
+    return () => window.removeEventListener('error', onError);
+  }, [watch]);
+  useFrame(() => watch.frame());
   return null;
 }
 
 export function Room({
   onFirstFrame,
+  onFirstFrameFailed,
   paused = false,
 }: {
   onFirstFrame?: () => void;
+  /** The first frame threw and the render loop stopped. */
+  onFirstFrameFailed?: () => void;
   /** The 3D tab is not on screen (see `lib/room-host.ts`): draw nothing, keep everything built. */
   paused?: boolean;
 } = {}) {
@@ -187,6 +192,20 @@ export function Room({
     _ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     _raycaster.setFromCamera(_ndc, api.camera);
     return pickIdsFrom(_raycaster.intersectObjects(api.scene.children, true));
+  }
+
+  /** The wall a viewport point SEES — the first drawn surface along the ray, if
+   *  that is a wall — mapped to the outline's own index and how far along it. */
+  function wallUnder(clientX: number, clientY: number): { index: number; t: number } | null {
+    const api = dropApi.current;
+    if (!api) return null;
+    const rect = api.gl.domElement.getBoundingClientRect();
+    _ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    _raycaster.setFromCamera(_ndc, api.camera);
+    const seen = firstSurface(_raycaster.intersectObjects(api.scene.children, true));
+    if (seen?.kind !== 'wall') return null;
+    const w = nearestWall(useScene.getState().room.footprint, seen.point.x, seen.point.z);
+    return w ? { index: w.index, t: w.t } : null;
   }
 
   /** The world x/z a pointer at (clientX, clientY) aims `item` at, or null when the
@@ -324,7 +343,19 @@ export function Room({
         // the second door to the Alt-click picker, for a window manager that eats
         // Alt, a browser that claims it, and a touch screen that has no modifiers
         // at all.
-        openSceneMenu(e.clientX, e.clientY, useStudio.getState().hoveredPartId, partsUnder(e.clientX, e.clientY));
+        // A press that SEES a wall opens the wall's menu. It used to open the room's
+        // ("Add from the Library… / Reset the view"), which read as the app not
+        // knowing a wall had been pressed. A piece in front of the wall keeps the
+        // press — its own menu offers "The wall behind it…".
+        const hovered = useStudio.getState().hoveredPartId;
+        if (!hovered) {
+          const wall = wallUnder(e.clientX, e.clientY);
+          if (wall) {
+            openWallMenu(e.clientX, e.clientY, wall.index, wall.t);
+            return;
+          }
+        }
+        openSceneMenu(e.clientX, e.clientY, hovered, partsUnder(e.clientX, e.clientY));
       }}
     >
     <Canvas
@@ -452,7 +483,7 @@ export function Room({
       <DropConnector apiRef={dropApi} />
       <DropGhost />
       <MaterialBudget />
-      <FirstFrame onFrame={onFirstFrame} />
+      <FirstFrame onFrame={onFirstFrame} onFail={onFirstFrameFailed} />
     </Canvas>
     <DropGhostSay />
     </div>

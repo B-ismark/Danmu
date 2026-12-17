@@ -22,7 +22,7 @@
 // The caller shows the verdict and the user accepts it.
 
 import { dimRangeFor } from './dimension-ranges';
-import { geoMeasure, measuredPlane, type CalMap, type RoomDims } from './detect-refine';
+import { footHiddenAmong, geoMeasure, markHiddenFeet, measuredPlane, withFootHidden, type CalMap, type RoomDims } from './detect-refine';
 import { cutAxes, type ReadBounds } from './photo-geometry';
 import { CATEGORIES, PART_LIBRARY, refineShape, sceneShapeFor, type Category, type Shape } from './scene-spec';
 import type { Detection } from './detection';
@@ -347,7 +347,7 @@ export function candidatesFor(
   categories: Category[],
   cals: CalMap,
   room: RoomDims,
-  { requireFit = true, shape }: { requireFit?: boolean; shape?: Shape } = {},
+  { requireFit = true, shape, among = [] }: { requireFit?: boolean; shape?: Shape; among?: readonly Detection[] } = {},
 ): LabelCandidate[] {
   const out: LabelCandidate[] = [];
   // No lens, no measurement: `geoMeasure` hands every seed back and nothing is offered.
@@ -381,11 +381,17 @@ export function candidatesFor(
     const tries = named ?? (namesAKind(c, d.label) ? [own] : [own, ...kinds.variants]);
     const trials: Array<LabelCandidate & { fits: boolean; first: boolean }> = [];
     for (const [n, t] of tries.entries()) {
+      // Whether a nearer piece hides its foot is asked again of the kind being tried,
+      // against the photo's other rows (`among`, which holds `d` itself): a nightstand
+      // behind the bed is hidden and the same box as a table lamp is not — a lamp's box
+      // inside another's is standing on it (`markHiddenFeet`). With no list the seed
+      // has no mark, and is read as the box shows it.
       const seed: Detection = { ...d, category: c, shape: t.shape, dimMM: undefined };
-      const { row: trial, bounds } = geoMeasure(seed, cals, room);
+      const marked = withFootHidden(seed, footHiddenAmong(seed, among, d));
+      const { row: trial, bounds } = geoMeasure(marked, cals, room);
       // This kind cannot be measured at all under its own anchor — a ceiling kind
       // with no ceiling in frame. Offering it would mean offering an unmeasured repair.
-      if (trial === seed || !trial.dimMM) continue;
+      if (trial === marked || !trial.dimMM) continue;
       // Re-measured, so check again: changing the word can change the projection, and
       // a candidate that only fitted the old measurement is not a repair. The axis
       // restriction matters — a ceiling candidate is checked on width, because width
@@ -448,8 +454,11 @@ export function candidatesFor(
  *
  *  Judging the AI's OWN dims against the AI's own word would prove nothing: one
  *  model produced both, so they agree by construction. Hence `unmeasured` rather
- *  than a guess. */
-export function judgeLabel(d: Detection, cals: CalMap, room: RoomDims): LabelVerdict {
+ *  than a guess.
+ *
+ *  `among` is the list `d` was marked on (`judgeLabels` passes it), so the words offered
+ *  in its place are measured with their own answer to whether a nearer piece hides them. */
+export function judgeLabel(d: Detection, cals: CalMap, room: RoomDims, among: readonly Detection[] = []): LabelVerdict {
   const category = (d.category ?? 'other') as Category;
   // The same shape `geoRefine` measures it as, so the range it is judged by is the
   // range of the thing that was measured.
@@ -486,7 +495,7 @@ export function judgeLabel(d: Detection, cals: CalMap, room: RoomDims): LabelVer
   // held to what it saw under its own, in `candidatesFor`. Filtering here on this
   // word's reading took the right word off the chips: a wardrobe called a TV, read on
   // the TV's wall at 2813 mm, was ruled out as a wardrobe (§ 49.5).
-  const candidates = candidatesFor(d, categoriesFittingSize(widthMM, heightMM, category, axes), cals, room);
+  const candidates = candidatesFor(d, categoriesFittingSize(widthMM, heightMM, category, axes), cals, room, { among });
 
   return {
     status: 'suspect',
@@ -508,5 +517,49 @@ export function judgeLabel(d: Detection, cals: CalMap, room: RoomDims): LabelVer
  *  it, and a stale one would accuse the wrong row. */
 export function judgeLabels(dets: Detection[], cals: CalMap, room: RoomDims | null): LabelVerdict[] {
   if (!room) return dets.map(() => ({ status: 'unmeasured' }) as LabelVerdict);
-  return dets.map((d) => judgeLabel(d, cals, room));
+  // Whose foot a nearer piece hides is a fact about the whole photo, so it is read off
+  // the list here rather than trusted from the row: a row reopened from storage carries
+  // no mark, and one whose bed was deleted carries a stale one.
+  const marked = markHiddenFeet(dets);
+  return marked.map((d) => judgeLabel(d, cals, room, marked));
+}
+
+/** The fewest pieces a photo must have had read before the photo itself can be
+ *  doubted. Two misfits out of two is as likely to be two wrong words as one bad
+ *  photograph; three is the first count where a majority says something about the
+ *  CAMERA rather than about the pieces. */
+export const PHOTO_DOUBT_MIN_READ = 3;
+
+/** The photos whose sizes disagree with their own pieces more often than not.
+ *
+ *  Every size on this screen is read through one camera per photo, and that camera
+ *  is ASSUMED: standing at the room's centre, at standing height, level, square to
+ *  the wall. A photo taken from the foot of the bed and tilted down breaks all four,
+ *  and then every piece in it reads the wrong size together. `judgeLabel` sees one
+ *  row at a time, so it blamed each WORD in turn: a field test's hotel photo had
+ *  seven of its eight pieces called the wrong size, a real bed and both real
+ *  nightstands among them, while the thing that was actually wrong was the photo.
+ *
+ *  A majority of misfits in one photo falsifies that photo's camera, not its words —
+ *  so the caller says so once, on the photo, and stops telling the person each piece
+ *  is not what it is. **It changes no verdict and no tick.** The same photo held a
+ *  "sofa" that was the headboard and a TV seen in the mirror, and a doubted camera
+ *  cannot tell those from the bed either, so every row stays as the judge left it;
+ *  what changes is which of the two the screen blames. Only measured rows count —
+ *  `unmeasured` says nothing about the camera either way. */
+export function photosInDoubt(dets: readonly Pick<Detection, 'slot'>[], verdicts: readonly LabelVerdict[]): Set<Detection['slot']> {
+  const tally = new Map<Detection['slot'], { read: number; misfit: number }>();
+  dets.forEach((d, i) => {
+    const status = verdicts[i]?.status;
+    if (status !== 'ok' && status !== 'suspect') return;
+    const t = tally.get(d.slot) ?? { read: 0, misfit: 0 };
+    t.read += 1;
+    if (status === 'suspect') t.misfit += 1;
+    tally.set(d.slot, t);
+  });
+  const out = new Set<Detection['slot']>();
+  for (const [slot, t] of tally) {
+    if (t.read >= PHOTO_DOUBT_MIN_READ && t.misfit * 2 > t.read) out.add(slot);
+  }
+  return out;
 }

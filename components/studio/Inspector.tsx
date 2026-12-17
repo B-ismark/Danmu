@@ -2,8 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStudio, useSettings, type DimUnit } from '@/lib/store';
-import { currentRiderRelation, useDecorBlockers, useHasOverrides, useRoomPart, useRoomScene } from '@/lib/room-scene';
-import { cascadeTransform, snapshotDescendants } from '@/lib/rigid-parent';
+import { currentRoomScene, useDecorBlockers, useHasOverrides, useRoomPart, useRoomScene } from '@/lib/room-scene';
+import { rehangForResize } from '@/lib/mount-resize';
 import { arrangeDecor } from '@/lib/decor';
 import { useScene } from '@/lib/scene-store';
 import { boundsToUnit, fromMM, toMM, stepFor, precisionFor, formatDim, resyncDraft, tidyDraft, UNIT_OPTIONS } from '@/lib/units';
@@ -13,22 +13,35 @@ import { ColorPicker } from '@/components/ui/ColorPicker';
 import { Select } from '@/components/ui/Select';
 import { fieldMinWidth, NumberField } from '@/components/ui/NumberField';
 import { EditableText, IconButton, Pill, Segmented, Toggle } from '@/components/ui/primitives';
+import {
+  FABRIC_FINISHES,
+  FABRIC_FINISH_SPEC,
+  WOOD_FINISHES,
+  WOOD_FINISH_SPEC,
+  finishAxes,
+  resolvePartFinish,
+  type FabricFinish,
+  type WoodFinish,
+} from '@/lib/part-finish';
 import { blockStyleFor, blockStyleKeys, type BlockStyle, type BlockStyleKey } from '@/lib/block-style';
 import { RailSection } from './RailSection';
 import { EmptyInspector } from './EmptyInspector';
+import { FloorFinishEditor } from './FloorFinishEditor';
+import { WallFinishEditor } from './WallFinishEditor';
 import { SCENE, defaultBodyColor } from '@/lib/scene-palette';
 import { supportsDecor, autoSurfaceDecor, isLightFixture, lightFor, libraryShelf, DECOR_KINDS, type ScenePart, type DecorItem, type DecorKind, type PartLight } from '@/lib/scene-spec';
 import { MOUNT_PAD, restingOn } from '@/lib/physics';
-import { moveToWall, wallSentence } from '@/lib/to-wall';
 import { useRoomReport } from './RoomTools';
-import { wallSegments, type Footprint } from '@/lib/footprint';
+import { wallSegments, wallsInLine, type Footprint } from '@/lib/footprint';
 import { wallLabelFor } from '@/lib/wall-label';
 import { brightnessWord, lumensFromPosition, positionFromLumens } from '@/lib/light-units';
 import { describeSpaceRefusal, refuseForSpace, spaceLimits } from '@/lib/space-bound';
-import { moveWallCarrying } from '@/lib/wall-actions';
+import { joinWallWithNext, moveWallCarrying, splitWallAt } from '@/lib/wall-actions';
 import { onPageLeave } from '@/lib/page-leave';
 import { announce } from '@/lib/announce';
 import { fitPartDims } from '@/lib/made-piece';
+import { setPickingColor } from '@/lib/eyedropper';
+import { SWATCHES, SWATCH_COLUMNS, SWATCH_NAME } from '@/lib/paint-swatches';
 
 // The right rail is a DECORATING panel, not a properties palette — and it now
 // practises the disclosure the left rail has always had. Every decorating
@@ -46,14 +59,13 @@ import { fitPartDims } from '@/lib/made-piece';
 export function Inspector() {
   const id = useStudio((s) => s.selectedPartId);
   const selectedWall = useStudio((s) => s.selectedWall);
+  const selectedFloor = useStudio((s) => s.selectedFloor);
   const part = useRoomPart(id);
   const baseDim = useScene((s) => s.parts.find((p) => p.id === id)?.dimMM);
   const hasOverrides = useHasOverrides(id);
   const setDim = useStudio((s) => s.setDim);
   const setPosition = useStudio((s) => s.setPosition);
-  const clearParent = useStudio((s) => s.clearParent);
   const setTransformsFor = useStudio((s) => s.setTransformsFor);
-  const landAll = useStudio((s) => s.landAll);
   const resetTransforms = useStudio((s) => s.resetTransforms);
   const updatePart = useScene((s) => s.updatePart);
   // Resolved once for the whole panel: surface snapping and the dimension fields
@@ -66,27 +78,8 @@ export function Inspector() {
   const { report } = useRoomReport();
 
   const setSwapPartId = useStudio((s) => s.setSwapPartId);
-  /** What the last Wall press said, and the room it said it about. Shown only while
-   *  that room still stands: a sentence naming the stool that could not follow is
-   *  about somewhere else once anything has moved, turned or been resized, or the
-   *  selection it judged has changed. The store replaces each of those maps on any
-   *  write, so comparing references is the whole test — and a boolean selector, so
-   *  the panel re-renders when the note goes, not on every frame of a drag. */
-  const [wallSaid, setWallSaid] = useState<{
-    id: string;
-    text: string;
-    world: Pick<ReturnType<typeof useStudio.getState>, 'positions' | 'rotations' | 'dims' | 'selection'>;
-  } | null>(null);
-  const wallWorldStands = useStudio(
-    (s) =>
-      wallSaid !== null &&
-      s.positions === wallSaid.world.positions &&
-      s.rotations === wallSaid.world.rotations &&
-      s.dims === wallSaid.world.dims &&
-      s.selection === wallSaid.world.selection,
-  );
-
   if (selectedWall !== null) return <WallInspector index={selectedWall} />;
+  if (selectedFloor) return <FloorInspector />;
 
   // Nothing selected is the state everyone lands in first, so it is designed rather
   // than a grey line; see EmptyInspector.
@@ -122,61 +115,8 @@ export function Inspector() {
     }));
   }
 
-  /** What stands on this piece goes where it goes. Floor is a move like any other and
-   *  used to move the piece alone (§ H.6.7). Asked of the relation a drag plans its
-   *  company from, about the spot the piece actually lands on. Wall used to come
-   *  through here too and is a whole gesture now — see `snapToNearestWall`.
-   *
-   *  It writes only the riders that already have a stored position. Floor moves
-   *  a piece only upright, and the height pass brings down a rider with no position of
-   *  its own; writing that one too would restate the height pass as an override a
-   *  re-scan will not move. A rider WITH a stored position is the one it can miss: it
-   *  follows an inferred link only while the support's top differs from its authored
-   *  top, so a nightstand floored back to where the room put it left a lamp carried up
-   *  with it standing at desk height. */
-  function carryPinnedRiders(to: [number, number, number], rot: number) {
-    const riders = snapshotDescendants(id!, effParts, currentRiderRelation());
-    if (riders.length === 0) return;
-    const moves = cascadeTransform(id!, to, rot, riders);
-    const stored = useStudio.getState().positions;
-    const write = moves.filter((m) => stored[m.id] !== undefined);
-    if (write.length > 0) setTransformsFor(write);
-  }
-
-  function groundToFloor() {
-    const [x, , z] = currentXYZ();
-    setPosition(id!, [x, 0, z]);
-    carryPinnedRiders([x, 0, z], part!.rot);
-    clearParent(id!);
-  }
-
   // The model swap is `lib/swap-model.ts` now, and its dialog is `SwapModelHost`:
   // the right-click menu offers the same verb, so neither can live in this panel.
-
-  /** A gesture like a drag, so it takes what a drag takes — the rest of the selection,
-   *  a merged set, what stands on the piece — and is checked the way a drag is. It used
-   *  to move the piece and its riders alone and unchecked (§ H.6.7). See `lib/to-wall.ts`. */
-  function snapToNearestWall() {
-    const move = moveToWall({
-      id: id!,
-      parts: effParts,
-      selection: useStudio.getState().selection,
-      restsOn: currentRiderRelation(),
-      footprint: room.footprint,
-      roomHeight: room.height,
-      memberHasPosOverride: (pid) => useStudio.getState().positions[pid] !== undefined,
-    });
-    if (move.kind === 'moved') {
-      setTransformsFor(move.moves);
-      landAll(move.landings);
-    }
-    const text = wallSentence(part!.name, move);
-    // Read after the writes, so the note describes the room the press left.
-    const { positions, rotations, dims, selection } = useStudio.getState();
-    setWallSaid(text ? { id: id!, text, world: { positions, rotations, dims, selection } } : null);
-    if (text) announce(text);
-  }
-  const wallNote = wallSaid && wallSaid.id === id && wallWorldStands ? wallSaid.text : null;
 
   // `supportBelow` and `snapToSurface` lived here and are gone with the Surface button
   // (§ B.17). `supportBelow` existed only to decide whether Surface was worth showing,
@@ -416,6 +356,14 @@ export function Inspector() {
         onReset={() => updatePart(id!, { color: undefined })}
       />
 
+      {(finishAxes(part).wood || finishAxes(part).fabric) && (
+        <FinishControls part={part} onChange={(patch) => updatePart(id!, patch)} />
+      )}
+
+      {part.shape === 'curtain' && (
+        <CurtainControls part={part} onChange={(curtainOpen) => updatePart(id!, { curtainOpen })} />
+      )}
+
       {isLightFixture(part.shape) && (
         <LightControls part={part} onChange={(light) => updatePart(id!, { light })} />
       )}
@@ -428,76 +376,13 @@ export function Inspector() {
         <DecorCollection part={part} onChange={(decor) => updatePart(id!, { decor })} />
       )}
 
-      {/* Placement — surfaced as visible buttons (was buried in a ⋯ menu).
-
-          No label. It read "Where it sits", and the user's verdict after looking at
-          the real thing was that the section is redundant and takes too much
-          horizontal space. The heading was the redundant half: every button in the row
-          says where the piece will sit, in a word, and each one's `title` says it
-          again in a sentence. The horizontal half is answered below. */}
-      <div className="section section--flush">
-        {/* Two buttons for a piece that stands on the floor, and none for a piece fixed
-            to the building.
-
-            **It was three, and Surface is gone — § B.17.** The user said outright that
-            they did not think the row was needed, and the answer taken from that was
-            "keep the operations, drop the row", on the stated grounds that neither
-            Floor-off-a-table nor Surface-back-onto-it was reachable by dragging. That
-            premise expired when the drag pipeline moved into `lib/drag-resolve.ts`:
-            measured against `resolvePlacement`, dragging a lamp clear of a desk lands
-            it at y = 0, and dragging it back over lands it at the desk's top with
-            `supportId` set. Surface is a drag, exactly, so it goes.
-
-            The other two are not, which is why the row survives at all rather than
-            being deleted as the original answer's letter would have had it:
-
-            · **Wall** moves the piece to the NEAREST wall and turns it to face the
-              room. No drag does this — `drag-resolve`'s wall snap is gated on
-              `ridesWall`, which is the TV/mirror/painting/AC/curtain family, so a sofa
-              is never slid onto plaster and never rotated. Measured: a sofa dragged to
-              z = 1.4 with snap on keeps its 0.9 rad yaw and stops 0.84 m short.
-            · **Floor** puts the piece on the floor WITHOUT moving it in x/z. Dragging
-              it clear of what it stands on also drops it, but somewhere else — and
-              "on the floor, under the desk" is a placement only this expresses.
-
-            Not icons-only — the other way out the user offered. Three icon+word buttons
-            at 33% is what did not fit; two at 50% does, and stripping the words to keep
-            a button that should not be there would have fixed the symptom, kept the
-            cause, and taken on an accessible-name obligation for nothing.
-
-            A wall-mounted part gets neither: it has nowhere else to be put — "Wall"
-            moves it along the wall it is already on, which reads as an action and is
-            barely one — and for the ceiling family it is worse than useless, since
-            `snapToWallPhys` would slide a ceiling fan sideways onto a wall. What those
-            parts get instead is the one number that does mean something about where
-            they sit, below.
-
-            The row carried a `rail-triple` class, the hook a container query in
-            `globals.css` folded from three columns to two under 293px. Both are gone,
-            measured rather than assumed: two buttons want 234px of the 243px a rail
-            dragged to its 276px floor gives them, and 206px of 215px at the 248px
-            compact step — nothing overflowing and nothing painting past the rail's
-            edge at any width. The query set `1fr 1fr`, which is what the inline style
-            below already says, so it computed to the same `118.5px 118.5px` with and
-            without it. A class named for three that holds two is a name that lies, and
-            one with no CSS reader left is plumbing wearing a rule's name. */}
-        {!part.wallMounted && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
-            <button onClick={snapToNearestWall} className="ds-btn ds-btn--sm" title="Move to the nearest wall and face the room" style={{ fontSize: 'var(--fs-caption)', gap: 6, justifyContent: 'center' }}>
-              <Icon name="snap-wall" size={13} /> Wall
-            </button>
-            <button onClick={groundToFloor} className="ds-btn ds-btn--sm" title="Put this piece on the floor, without moving it sideways" style={{ fontSize: 'var(--fs-caption)', gap: 6, justifyContent: 'center' }}>
-              <Icon name="snap-floor" size={13} /> Floor
-            </button>
-          </div>
-        )}
-        {!part.wallMounted && wallNote && (
-          <div role="status" style={{ fontSize: 'var(--fs-caption)', color: 'var(--warn-text)', lineHeight: 1.4, display: 'flex', gap: 6 }}>
-            <Icon name="info" size={12} />
-            <span style={{ minWidth: 0 }}>{wallNote}</span>
-          </div>
-        )}
-        {part.wallMounted && (
+      {/* Placement. A floor-standing piece has no row here: "Move to the nearest wall"
+          and "Put on the floor" are on its right-click menu (`lib/placement-actions.ts`),
+          because the user said the two-button row was mostly not needed — the third
+          time they had said so. A wall-mounted piece keeps the one number that means
+          something about where it sits: how high it hangs. */}
+      {part.wallMounted && (
+        <div className="section section--flush">
           <MountHeightRow
             key={`${id}-${currentXYZ()[1]}`}
             bottomMM={(currentXYZ()[1] - part.dimMM[2] / 2000) * 1000}
@@ -511,8 +396,8 @@ export function Inspector() {
               setPosition(id!, [x, y, z]);
             }}
           />
-        )}
-      </div>
+        </div>
+      )}
 
       {/* One entry point to the model library. Generic-box parts (low-confidence
           detections) read poorly, so for those the same button leads with why. */}
@@ -556,7 +441,16 @@ export function Inspector() {
         footprint={room.footprint}
         value={currentDim}
         defaultDim={defaultDim}
-        onChange={(d) => setDim(id, fitPartDims(part, d))}
+        onChange={(d) => {
+          const kept = fitPartDims(part, d);
+          // A mounted piece resized here stays on what it hangs from — back on its
+          // wall, top at the ceiling, door on the floor — and a curtain over a window
+          // made deeper is re-hung clear of the new sill (lib/mount-resize.ts). Read
+          // before the write, so the room is measured at the old size.
+          const moves = rehangForResize(currentRoomScene(), id, kept, room.footprint, room.height);
+          setDim(id, kept);
+          if (moves.length > 0) setTransformsFor(moves);
+        }}
       />
     </div>
   );
@@ -708,6 +602,83 @@ function BlockStyleControls({ part, onChange }: { part: ScenePart; onChange: (st
   );
 }
 
+/** Whether a curtain is drawn across its window or folded up, tied back at each end.
+ *  Drawn is the default and is stored as ABSENT, like a finish's default, so choosing it
+ *  again leaves the piece exactly as it was placed. Through `updatePart`, so it undoes. */
+function CurtainControls({ part, onChange }: { part: ScenePart; onChange: (open: true | undefined) => void }) {
+  const open = part.curtainOpen === true;
+  return (
+    <Section label="Curtain">
+      <div style={{ minWidth: 0 }}>
+        <Segmented<'drawn' | 'open'>
+          ariaLabel="Curtain"
+          options={[
+            { value: 'drawn', label: 'Closed' },
+            { value: 'open', label: 'Open' },
+          ]}
+          value={open ? 'open' : 'drawn'}
+          onChange={(v) => onChange(v === 'open' ? true : undefined)}
+          wrap
+          minItem={72}
+        />
+        <div className="t-hint" style={{ marginTop: 6 }}>
+          {open ? 'Folded up and tied back at each end.' : 'Drawn across the window.'}
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** What the piece's wood and its upholstery are — only the axes this piece draws
+ *  (`finishAxes`, derived from the renderers). Each option changes what the surface
+ *  LOOKS like, not only how it catches light; why, and the row that was deleted for
+ *  failing that, is `lib/part-finish.ts`. The default is written as ABSENT, so choosing
+ *  Natural or Linen again leaves the piece exactly as it was drawn before. */
+function FinishControls({
+  part,
+  onChange,
+}: {
+  part: ScenePart;
+  onChange: (patch: { woodFinish?: WoodFinish; fabricFinish?: FabricFinish }) => void;
+}) {
+  const axes = finishAxes(part);
+  const f = resolvePartFinish(part);
+  return (
+    <Section label="Finish">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {axes.wood && (
+          <div style={{ minWidth: 0 }}>
+            <span className="ds-label" style={{ display: 'block', marginBottom: 6 }}>Wood</span>
+            <Segmented<WoodFinish>
+              ariaLabel="Wood finish"
+              options={WOOD_FINISHES.map((w) => ({ value: w, label: WOOD_FINISH_SPEC[w].label }))}
+              value={f.wood}
+              onChange={(w) => onChange({ woodFinish: w === 'natural' && part.shape !== 'made' ? undefined : w })}
+              wrap
+              minItem={72}
+            />
+            <div className="t-hint" style={{ marginTop: 6 }}>{WOOD_FINISH_SPEC[f.wood].note}</div>
+          </div>
+        )}
+        {axes.fabric && (
+          <div style={{ minWidth: 0 }}>
+            <span className="ds-label" style={{ display: 'block', marginBottom: 6 }}>Fabric</span>
+            <Segmented<FabricFinish>
+              ariaLabel="Fabric"
+              options={FABRIC_FINISHES.map((x) => ({ value: x, label: FABRIC_FINISH_SPEC[x].label }))}
+              value={f.fabric}
+              onChange={(x) => onChange({ fabricFinish: x === 'linen' && part.shape !== 'made' ? undefined : x })}
+              wrap
+              minItem={72}
+            />
+            <div className="t-hint" style={{ marginTop: 6 }}>{FABRIC_FINISH_SPEC[f.fabric].note}</div>
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+}
+
 // Editable decor collection on a part's surface. Starts from the suggested
 // arrangement; the user can add props, remove them, clear, or reset to auto.
 const DECOR_LABEL: Record<DecorKind, string> = {
@@ -800,6 +771,12 @@ function WallInspector({ index }: { index: number }) {
   const segs = wallSegments(room.footprint);
   const seg = segs[index];
   const name = seg ? wallLabelFor(seg.yaw, index, room.footprint.length === 4) : `Wall ${index + 1}`;
+  const n = room.footprint.length;
+  const prev = (index - 1 + n) % n;
+  const joinable = [
+    ...(wallsInLine(room.footprint, prev, index) ? [{ at: prev, label: 'Join with previous' }] : []),
+    ...(wallsInLine(room.footprint, index, (index + 1) % n) ? [{ at: index, label: 'Join with next' }] : []),
+  ];
   const painted = room.wallColors?.[index] !== undefined;
   const current = room.wallColors?.[index] ?? SCENE.wall;
 
@@ -836,6 +813,15 @@ function WallInspector({ index }: { index: number }) {
         }
       />
 
+      {/* The material, beside the colour it multiplies. One finish for the whole
+          room — said here, because this panel is about ONE wall and a change that
+          lands on all four should not surprise anyone. The same editor as the
+          rail's Walls section, so the two cannot drift. */}
+      <Section label="Wall finish">
+        <div className="t-hint" style={{ marginTop: -4, marginBottom: 8 }}>Applies to every wall in the room.</div>
+        <WallFinishEditor titled={false} />
+      </Section>
+
       {/* Move */}
       <Section label="Move wall">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
@@ -848,6 +834,39 @@ function WallInspector({ index }: { index: number }) {
         </div>
       </Section>
 
+      {/* Shape. Splitting is how a room gets an outline no preset has: cut a
+          wall in two and drag one half, and the room grows a step there. */}
+      <Section label="Shape">
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <button onClick={() => splitWallAt(index)} className="ds-btn ds-btn--sm" style={{ fontSize: 'var(--fs-caption)', gap: 6 }}>
+            <Icon name="split" size={12} /> Split in half
+          </button>
+          {joinable.map((j) => (
+            <button key={j.at} onClick={() => joinWallWithNext(j.at)} className="ds-btn ds-btn--sm" style={{ fontSize: 'var(--fs-caption)', gap: 6 }}>
+              <Icon name="join" size={12} /> {j.label}
+            </button>
+          ))}
+        </div>
+        <div className="t-hint" style={{ marginTop: 8 }}>Split a wall, then drag one half to make a step or a bay.</div>
+      </Section>
+
+    </div>
+  );
+}
+
+/** The floor, selected by clicking it in the room. Its finish used to be reachable
+ *  only through a shut section of the left rail, and a surface you cannot click
+ *  reads as one you cannot change. The same editor the rail's Floor section holds. */
+function FloorInspector() {
+  return (
+    <div className="rail-scroll" style={{ display: 'flex', flexDirection: 'column', overflow: 'auto', flex: '0 0 auto', minWidth: 0 }}>
+      <div style={{ padding: '14px 16px 10px', borderBottom: '1px solid var(--hairline)' }}>
+        <div style={{ fontSize: 'var(--fs-lead)', fontWeight: 500, letterSpacing: '-0.01em' }}>Floor</div>
+        <div className="t-hint" style={{ marginTop: 2 }}>What the whole floor is laid with.</div>
+      </div>
+      <div className="section section--flush">
+        <FloorFinishEditor />
+      </div>
     </div>
   );
 }
@@ -1139,39 +1158,7 @@ function DimensionEditor({
   );
 }
 
-// Curated palette — thirteen dabs and the mixer, two rows of seven.
-//
-// Two rows is the brief, and the cut is what makes it a palette rather than a chart:
-// the first row is the room's quiet half — whites, a stone, the woods and a near-black,
-// light to dark — and the second the colour you choose a piece FOR. Where the old 24
-// had two near-identical charcoals and two oaks a shade apart, each dab here is one a
-// person can tell from its neighbour at a glance. Anything else is the mixer, which is
-// the fourteenth cell rather than a row of its own.
-//
-// The names are what a screen reader announces and what the tooltip shows: "#E8E5DB"
-// told nobody anything.
-type Swatch = { hex: string; name: string };
-const SWATCHES: Swatch[] = [
-  // The quiet row
-  { hex: '#E8E5DB', name: 'Chalk' },
-  { hex: '#EDE6D6', name: 'Cream' },
-  { hex: '#D6C7AE', name: 'Linen' },
-  { hex: '#C9A87C', name: 'Warm oak' },
-  { hex: '#9A6A48', name: 'Teak' },
-  { hex: '#5D3820', name: 'Espresso' },
-  { hex: '#3A3733', name: 'Charcoal' },
-  // The colour row, ending in the mixer
-  { hex: '#8FA98C', name: 'Sage' },
-  { hex: '#A9C4C0', name: 'Eucalyptus' },
-  { hex: '#4F6D8C', name: 'Denim' },
-  { hex: '#C57B53', name: 'Terracotta' },
-  { hex: '#C44A3A', name: 'Paprika' },
-  { hex: '#D8C36A', name: 'Ochre' },
-];
-/** Seven a row, and the mixer takes the last cell of the second. */
-const SWATCH_COLUMNS = 7;
-
-const SWATCH_NAME = new Map(SWATCHES.map((s) => [s.hex.toLowerCase(), s.name] as const));
+// The palette itself lives in lib/paint-swatches.ts, where the eyedropper reads its names too.
 
 // One paint control, used for furniture AND for walls — the two used to be
 // separate 24-swatch grids that could drift apart.
@@ -1285,16 +1272,31 @@ function PaintPicker({
 
       {/* The way back is the one rare path left outside the grid, and only when there
           is somewhere to go back from. */}
-      {value && (
+      {/* The eyedropper (I), for a hand without a keyboard and for anyone who has not
+          met the key: pick this colour up off something already in the room. Beside
+          the way back, in the row of quiet text buttons, because the grid above is
+          two full rows by design and a fifteenth cell would break it. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 10 }}>
         <button
-          onClick={onReset}
+          onClick={() => setPickingColor(true)}
           className="ds-btn ds-btn--xs ds-btn--ghost"
-          title="Back to the default colour"
-          style={{ marginTop: 10, padding: '0 8px', fontWeight: 600, color: 'var(--accent-text)', gap: 4 }}
+          title="Pick colour (I)"
+          aria-keyshortcuts="I"
+          style={{ padding: '0 8px', fontWeight: 600, color: 'var(--accent-text)', gap: 4 }}
         >
-          <Icon name="refresh" size={11} /> Default colour
+          <Icon name="pipette" size={11} /> Pick
         </button>
-      )}
+        {value && (
+          <button
+            onClick={onReset}
+            className="ds-btn ds-btn--xs ds-btn--ghost"
+            title="Back to the default colour"
+            style={{ padding: '0 8px', fontWeight: 600, color: 'var(--accent-text)', gap: 4 }}
+          >
+            <Icon name="refresh" size={11} /> Default colour
+          </button>
+        )}
+      </div>
 
       {footer && <div style={{ marginTop: 10 }}>{footer}</div>}
     </RailSection>

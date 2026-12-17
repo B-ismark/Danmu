@@ -1,6 +1,6 @@
 'use client';
 
-import { GoogleGenAI } from '@google/genai';
+import { geminiClient } from './gemini-client';
 import { cloudRequest, type PromptRoom } from './detect-prompt';
 import type { DetectSource } from './detect-confidence';
 import type { CaptureSlot } from './storage';
@@ -46,6 +46,11 @@ export type Detection = {
    *  on the review screen (`lib/sighting-links.ts`). A linked row is never kept, so
    *  it is never built; it stays on the list so the link can be undone. */
   sameAs?: string;
+  /** A nearer floor piece in the same photo covers this one's foot — set and cleared by
+   *  `markHiddenFeet` (lib/detect-refine.ts) from the boxes alone, read by `geoMeasure`.
+   *  **Never saved**: it is a relation between boxes, so it is re-derived from them
+   *  wherever a list is measured, and a stored copy would outlive the bed it was about. */
+  footHidden?: true;
 };
 
 
@@ -103,7 +108,7 @@ export async function detectAcrossImages(
   if (!apiKey) throw new DetectError('NO_KEY', 'Add your Google API key in Settings.');
   if (images.length === 0) return { rows: [], dropped: 0 };
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = geminiClient(apiKey);
   // One list for both ends: the walls the prompt says were photographed are the
   // walls the reply is held to (§ 49.17).
   const request = cloudRequest(room, images.map((i) => i.slot));

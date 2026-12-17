@@ -55,10 +55,12 @@ function useSelectionName(): { selected: boolean; name: string | null } {
   const selectedPartId = useStudio((s) => s.selectedPartId);
   const selectionCount = useStudio((s) => s.selection.length);
   const selectedWall = useStudio((s) => s.selectedWall);
+  const selectedFloor = useStudio((s) => s.selectedFloor);
   const partName = useScene((s) => s.parts.find((p) => p.id === selectedPartId)?.name);
   if (selectionCount > 1) return { selected: true, name: `${selectionCount} selected` };
   if (partName) return { selected: true, name: partName };
   if (selectedWall != null) return { selected: true, name: `Wall ${selectedWall + 1}` };
+  if (selectedFloor) return { selected: true, name: 'Floor' };
   return { selected: false, name: null };
 }
 
@@ -83,11 +85,23 @@ function PaneShell({ surface }: { surface: ReactNode }) {
     setSeenSelection(selection);
     if (selected) setTab('details');
   }
+  // An explicit "show me its details" (`showDetails`, e.g. the right-click menu's
+  // Paint this wall… / Change the floor…) — answered the same way, during render.
+  const detailsToken = useStudio((s) => s.detailsToken);
+  const [seenDetails, setSeenDetails] = useState(detailsToken);
+  if (seenDetails !== detailsToken) {
+    setSeenDetails(detailsToken);
+    setTab('details');
+  }
+
+  // Hide interface (Ctrl/Cmd + backslash): the panel leaves and the room takes the
+  // width. Kept mounted, as `DockedShell` keeps its rails, so a toggle loses nothing.
+  const uiHidden = useStudio((s) => s.uiHidden);
 
   return (
-    <div className="pane-shell">
+    <div className="pane-shell" style={uiHidden ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}>
       <div className="shell-room">{surface}</div>
-      <aside className="rail pane" aria-label="Studio panels">
+      <aside className="rail pane" aria-label="Studio panels" style={uiHidden ? { display: 'none' } : undefined}>
         <div className="panel-tabs" role="tablist" aria-label="Panel">
           <PanelTab id="room" active={tab === 'room'} onChoose={() => setTab('room')}>
             Room
@@ -158,6 +172,9 @@ function PhoneShell({ surface }: { surface: ReactNode }) {
   const { selected, name } = useSelectionName();
   const catalogOpen = useStudio((s) => s.catalogOpen);
   const setCatalogOpen = useStudio((s) => s.setCatalogOpen);
+  // Hide interface: the toolbar and the sheet both go, and the room has the screen.
+  // Mounted still, so the sheet's open panel is where it was when they come back.
+  const uiHidden = useStudio((s) => s.uiHidden);
   const setSelected = useStudio((s) => s.setSelected);
   const setSelectedWall = useStudio((s) => s.setSelectedWall);
 
@@ -188,6 +205,19 @@ function PhoneShell({ surface }: { surface: ReactNode }) {
   useEffect(() => {
     if (selected && panelRef.current === 'view') setPanel('details');
   }, [selected, selectedPartId, selectedWallId]);
+
+  // An explicit "show me its details" (`showDetails`) raises the sheet on Details.
+  // The docked layout reads `railRightOpen` for this; the sheet never did, so a
+  // menu row that only opened the rail did nothing here.
+  const detailsToken = useStudio((s) => s.detailsToken);
+  const seenDetails = useRef(detailsToken);
+  useEffect(() => {
+    if (seenDetails.current === detailsToken) return;
+    seenDetails.current = detailsToken;
+    if (catalogOpen) setCatalogOpen(false);
+    setPanel('details');
+    setSnap((s) => (s === 'closed' ? 'half' : s));
+  }, [detailsToken, catalogOpen, setCatalogOpen]);
 
   const show = (p: Panel) => {
     // Pressing the button for the sheet already showing lowers it: a toolbar item
@@ -301,6 +331,8 @@ function PhoneShell({ surface }: { surface: ReactNode }) {
         ref={sheetRef}
         id={SHEET_ID}
         className="sheet"
+        // The Library is the one sheet that may rise while the interface is hidden.
+        style={uiHidden && !(catalogOpen && panel === 'add') ? { display: 'none' } : undefined}
         data-snap={snap}
         data-fit={fit || undefined}
         aria-label={title}
@@ -353,7 +385,7 @@ function PhoneShell({ surface }: { surface: ReactNode }) {
       </section>
       </div>
 
-      <nav className="phone-toolbar" aria-label="Studio">
+      <nav className="phone-toolbar" aria-label="Studio" style={uiHidden ? { display: 'none' } : undefined}>
         <ToolButton icon="list" label="Room" pressed={open && panel === 'room'} onPress={() => show('room')} />
         {selected ? (
           <>

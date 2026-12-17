@@ -10,11 +10,18 @@ import {
   wallTravel,
   footprintBounds,
   wallSegments,
+  prepareWallMove,
+  tidyFootprint,
+  remapWallRecord,
   type Footprint,
+  type Reshape,
   type LayoutId,
 } from './footprint';
 import { ROOM_SIDE_EPS, ROOM_SIDE_M } from './dimension-ranges';
 import type { RoomData, Site } from './storage';
+import { readFloorFinish, type FloorFinish } from './floor-finish';
+import { readWallFinish, type WallFinish } from './wall-finish';
+import { withFinishes } from './part-finish';
 
 export type RoomShape = {
   width: number;
@@ -26,6 +33,12 @@ export type RoomShape = {
   /** per-wall paint colour, keyed by footprint-edge index. Missing = default
    *  shell colour (rendered in RoomShell). */
   wallColors: Record<number, string>;
+  /** What the floor is made of (`lib/floor-finish.ts`). Absent = the planks the
+   *  floor always had. */
+  floor?: FloorFinish;
+  /** What the walls are finished in (`lib/wall-finish.ts`), multiplying each wall's
+   *  own colour. Absent = the painted plaster the walls always had. */
+  walls?: WallFinish;
   /** Where the room is and which way it faces, for the sun path. Absent until the
    *  user says — a latitude cannot be guessed, and guessing one would make the
    *  daylight study quietly wrong rather than obviously unset. */
@@ -87,6 +100,10 @@ type SceneState = {
    *  without moving a wall. */
   confirmSize: () => void;
   loadFromRoom: (room: RoomData | undefined) => void;
+  /** Choose the floor's material, size, grout and colour; undefined = the default floor. */
+  setFloor: (floor: FloorFinish | undefined) => void;
+  /** Choose the walls' finish for the whole room; undefined = plain plaster. */
+  setWalls: (walls: WallFinish | undefined) => void;
   /** paint one wall (by footprint-edge index). */
   setWallColor: (index: number, color: string) => void;
   /** paint every wall the same colour in one go. */
@@ -103,8 +120,18 @@ type SceneState = {
    *  know that, or they translate furniture on a frame the wall did not move.
    *
    *  Geometry only: call it through `moveWallCarrying` in `lib/wall-actions.ts`
-   *  rather than directly, so what is mounted on the wall comes too. */
+   *  rather than directly, so what is mounted on the wall comes too.
+   *
+   *  A neighbour running in line with the wall (the other half of a split wall)
+   *  is not slanted: the move grows a square step instead (`prepareWallMove`), so
+   *  the wall's INDEX can change — `prepareWallMove(footprint, index).map[index]`
+   *  says where it went, and wall colours are re-keyed in the same write. */
   moveWall: (index: number, delta: number) => number;
+  /** Apply a reshape from `lib/footprint.ts` (split, join, tidy): the outline and
+   *  the wall colours, re-keyed, in one write so undo takes both back together. */
+  reshapeWalls: (r: Reshape) => void;
+  /** Take out walls a drag left with no length. The reshape, or null if none. */
+  tidyWalls: () => Reshape | null;
   /** scene mutations — user can edit, delete, add parts after detection. */
   updatePart: (id: string, patch: Partial<ScenePart>) => void;
   deletePart: (id: string) => void;
@@ -182,6 +209,15 @@ export const useScene = create<SceneState>((set, get) => ({
       layoutId,
       footprint,
       wallColors: room.wallColors ?? {},
+      // Read, not trusted: a record is bytes from an older build as often as not.
+      ...(() => {
+        const floor = readFloorFinish(room.floor);
+        return floor ? { floor } : {};
+      })(),
+      ...(() => {
+        const walls = readWallFinish(room.walls);
+        return walls ? { walls } : {};
+      })(),
       site: room.site,
       ...(room.roughSize === true ? { roughSize: true as const } : {}),
     };
@@ -194,6 +230,20 @@ export const useScene = create<SceneState>((set, get) => ({
       ready: true,
     });
   },
+  setFloor: (floor) =>
+    set((s) => {
+      const room = { ...s.room };
+      if (floor) room.floor = floor;
+      else delete room.floor;
+      return { room };
+    }),
+  setWalls: (walls) =>
+    set((s) => {
+      const room = { ...s.room };
+      if (walls) room.walls = walls;
+      else delete room.walls;
+      return { room };
+    }),
   setWallColor: (index, color) =>
     set((s) => ({ room: { ...s.room, wallColors: { ...s.room.wallColors, [index]: color } } })),
   setAllWallColors: (color) =>
@@ -224,7 +274,12 @@ export const useScene = create<SceneState>((set, get) => ({
     // off-centre; width/depth are re-derived from the new bounding box and
     // every downstream consumer reads footprint bounds (not ±width/2).
     const s = get();
-    const poly = offsetWall(s.room.footprint, index, delta);
+    // A neighbour in line with this wall grows a step rather than slanting — see
+    // `prepareWallMove`. Deterministic, so `moveWallCarrying` asks the same
+    // function for the index this wall will have and agrees with this write.
+    const prep = prepareWallMove(s.room.footprint, index);
+    const at = prep.map[index];
+    const poly = offsetWall(prep.footprint, at, delta);
     const b = footprintBounds(poly);
     // All-or-nothing, and it must be reported: the caller carries the furniture
     // that is on this wall by the SAME delta, and a rejected wall move with an
@@ -244,9 +299,31 @@ export const useScene = create<SceneState>((set, get) => ({
     // The box cannot see a room fold over itself, so the SHAPE is asked too — the
     // same `wallTravel` `moveWallCarrying` reads for its sentence, so a wall the
     // action lets through is never one the store then refuses in silence.
-    if (Math.abs(wallTravel(s.room.footprint, index, delta).travel - delta) > ROOM_SIDE_EPS) return 0;
-    set({ room: { ...s.room, footprint: poly, width: b.width, depth: b.depth, layoutId: 'custom' } });
+    if (Math.abs(wallTravel(prep.footprint, at, delta).travel - delta) > ROOM_SIDE_EPS) return 0;
+    const wallColors = prep.footprint === s.room.footprint ? s.room.wallColors : remapWallRecord(s.room.wallColors, prep);
+    set({ room: { ...s.room, footprint: poly, wallColors, width: b.width, depth: b.depth, layoutId: 'custom' } });
     return delta;
+  },
+  reshapeWalls: (r) =>
+    set((s) => {
+      const b = footprintBounds(r.footprint);
+      return {
+        room: {
+          ...s.room,
+          footprint: r.footprint,
+          wallColors: remapWallRecord(s.room.wallColors, r),
+          width: b.width,
+          depth: b.depth,
+          layoutId: 'custom',
+        },
+      };
+    }),
+  tidyWalls: () => {
+    const fp = get().room.footprint;
+    const r = tidyFootprint(fp);
+    if (r.footprint === fp) return null;
+    get().reshapeWalls(r);
+    return r;
   },
   // A patch that changes the piece's KIND — its shape or its category — re-derives what
   // the kind decides, for `addPart`'s reason below: the Inspector's model swap is such a
@@ -266,6 +343,16 @@ export const useScene = create<SceneState>((set, get) => ({
         // A new model has none of the old one's options (a screen's band means nothing to a
         // worktop), so a swap clears them unless the same patch brings its own.
         if (patch.shape !== undefined && patch.shape !== p.shape && !('blockStyle' in patch)) delete next.blockStyle;
+        // Open or drawn is a curtain's option only: an open curtain swapped for a print
+        // must not carry it (a file would then report its own export), nor come back
+        // open if it is swapped back.
+        if (patch.shape !== undefined && patch.shape !== 'curtain' && !('curtainOpen' in patch)) delete next.curtainOpen;
+        // A finish survives a swap only where the new model has that surface: a velvet
+        // sofa swapped for an armchair stays velvet, one swapped for a bookshelf keeps
+        // no invisible velvet to revive later.
+        if (patch.shape !== undefined && patch.shape !== p.shape) {
+          return normalizeStoredParts([withFinishes(next, next)])[0];
+        }
         return patch.shape === undefined && patch.category === undefined ? next : normalizeStoredParts([next])[0];
       }),
     })),

@@ -25,10 +25,11 @@ import { RoundedBox } from '@react-three/drei';
 import type { ThreeElements } from '@react-three/fiber';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, Float32BufferAttribute, Matrix4, Quaternion, Vector3, type InstancedMesh, type Mesh } from 'three';
-import { GRAINED_SURFACES, needsPhysical, SURFACE, type SurfaceKey } from './materials';
-import { grainOffset, grainUVs } from '@/lib/grain-uv';
+import { needsPhysical, PHYSICAL_SURFACES, SURFACE, type SurfaceKey } from './materials';
+import { finishedPreset, finishedSurface, usePartFinish } from './part-finish';
 import { Edges } from './strokes';
 import { DETAIL } from '@/lib/scene-palette';
+import { boxProjectUV } from '@/lib/surface-uv';
 import { LEAF_MESH, PLANT_STEM_TAPER, type PlantLeaf, type PlantStem } from '@/lib/plant-form';
 import type { SoftItem, SoftMeshData } from '@/lib/soft-goods';
 
@@ -73,28 +74,47 @@ export function Box({
   // (doors, shelves, TV) don't collapse.
   const minDim = Math.min(size[0], size[1], size[2]);
   const radius = Math.min(0.03, Math.max(0.004, minDim * 0.18));
-  const preset = surface ? SURFACE[surface] : undefined;
+  // The piece's finish may turn this wood or fabric into another (`./part-finish`);
+  // with none chosen it is the surface asked for, unchanged.
+  const fin = finishedSurface(surface, usePartFinish());
+  const preset = fin.key ? SURFACE[fin.key] : undefined;
   const matProps = {
     color,
     envMapIntensity: 0.5,
     emissive: emissive ?? '#000000',
     emissiveIntensity,
     ...preset,
-    roughness: roughness ?? preset?.roughness ?? 0.8,
+    roughness: (fin.owns ? undefined : roughness) ?? preset?.roughness ?? 0.8,
     metalness: metalness ?? preset?.metalness ?? 0,
   };
   // meshPhysicalMaterial is the heavier shader, so it is used only where the
   // preset actually needs it — cloth, for its sheen. Everything else stays on
   // meshStandardMaterial exactly as before.
-  const material = needsPhysical(preset) ? <meshPhysicalMaterial {...matProps} /> : <meshStandardMaterial {...matProps} />;
-  const grained = !!surface && GRAINED_SURFACES.includes(surface);
-  const meshRef = useGrain(grained, size, position);
+  const material =
+    fin.key && PHYSICAL_SURFACES.includes(fin.key) ? (
+      <meshPhysicalMaterial {...matProps} />
+    ) : (
+      <meshStandardMaterial {...matProps} />
+    );
+  // A textured surface is laid out in metres, so its grain is the same size on a drawer
+  // front as on a wardrobe door (lib/surface-uv.ts). Rewritten after every commit that
+  // could have replaced the geometry — R3F rebuilds it when `size` changes — and only
+  // for a surface that carries maps; an untextured box has nothing to lay out.
+  const meshRef = useRef<Mesh>(null);
+  const bevelled = minDim >= BEVEL_FLOOR;
+  useLayoutEffect(() => {
+    const g = meshRef.current?.geometry;
+    const pos = g?.getAttribute('position');
+    const nrm = g?.getAttribute('normal');
+    if (!g || !pos || !nrm || !preset || !('normalMap' in preset)) return;
+    g.setAttribute('uv', new BufferAttribute(boxProjectUV(pos.array, nrm.array), 2));
+  }, [size[0], size[1], size[2], bevelled, preset]); // eslint-disable-line react-hooks/exhaustive-deps -- `size` is a fresh tuple every render; its three numbers are the identity
   const outline = edgeOpacity > 0 && (
     <Edges threshold={30} renderOrder={1} color={edgeColor} transparent opacity={edgeOpacity} />
   );
   return (
     <group position={position} rotation={rotation}>
-      {minDim < BEVEL_FLOOR ? (
+      {!bevelled ? (
         <mesh ref={meshRef} castShadow receiveShadow>
           <boxGeometry args={size} />
           {material}
@@ -108,42 +128,6 @@ export function Box({
       )}
       {children}
     </group>
-  );
-}
-
-/** Lays a grained box's UVs out in metres, grain along its longest side (`lib/grain-uv.ts`).
- *  Runs after the geometry is built — R3F rebuilds a box's geometry when its args change,
- *  and the effect re-runs on the same size change, so the UVs always describe the geometry
- *  that is there. */
-function useGrain(grained: boolean, size: [number, number, number], position: [number, number, number]) {
-  const ref = useRef<Mesh | null>(null);
-  const [w, h, d] = size;
-  const [x, y, z] = position;
-  useLayoutEffect(() => {
-    const g = ref.current?.geometry;
-    if (grained && g) applyGrain(g, [w, h, d], [x, y, z]);
-  }, [grained, w, h, d, x, y, z]);
-  return ref;
-}
-
-/** The write `useGrain` makes, outside React so a test can reach it. A non-indexed
- *  geometry (RoundedBox) is projected per triangle — see `grainUVs`. */
-export function applyGrain(g: BufferGeometry, size: [number, number, number], position: [number, number, number]) {
-  const pos = g.getAttribute('position');
-  const nor = g.getAttribute('normal');
-  if (!pos || !nor) return;
-  const uv = grainUVs(pos.array, nor.array, size, grainOffset(size, position), g.index === null);
-  g.setAttribute('uv', new BufferAttribute(uv, 2));
-}
-
-/** A surface preset on whichever material implements it — the physical one only when the
- *  preset needs it (`needsPhysical`). For a hand-built mesh that is not a `Box`. */
-export function SurfaceMaterial({ surface, ...props }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: SurfaceKey }) {
-  const preset = surface ? SURFACE[surface] : undefined;
-  return needsPhysical(preset) ? (
-    <meshPhysicalMaterial {...preset} {...props} />
-  ) : (
-    <meshStandardMaterial {...(preset as ThreeElements['meshStandardMaterial'])} {...(props as ThreeElements['meshStandardMaterial'])} />
   );
 }
 
@@ -223,7 +207,8 @@ type InstancedProps = {
   surface?: Omit<ThreeElements['meshPhysicalMaterial'], 'color'>;
 };
 
-export function InstanceMaterial({ surface, ...base }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: InstancedProps['surface'] }) {
+export function InstanceMaterial({ surface: asked, ...base }: Omit<ThreeElements['meshPhysicalMaterial'], 'surface'> & { surface?: InstancedProps['surface'] }) {
+  const surface = finishedPreset(asked, usePartFinish()) as InstancedProps['surface'];
   return needsPhysical(surface) ? (
     <meshPhysicalMaterial {...base} {...surface} />
   ) : (

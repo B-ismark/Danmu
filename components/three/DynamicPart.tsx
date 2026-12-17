@@ -7,9 +7,11 @@
 import { Color } from 'three';
 import { GlassMaterial } from './GlassMaterial';
 import { CurtainMaterial } from './CurtainMaterial';
-import { Box, BoxInstances, LeafInstances, RoundInstances, SoftInstances, SoftMesh, StemInstances, SurfaceMaterial, type InstanceItem } from './Box';
+import { Box, BoxInstances, LeafInstances, RoundInstances, SoftInstances, SoftMesh, StemInstances, type InstanceItem } from './Box';
 import { PartLight } from './PartLight';
 import { SURFACE } from './materials';
+import { FinishMaterial, PartFinishContext, finishChoice } from './part-finish';
+import { finishesFor } from '@/lib/part-finish';
 import { Billow, Spin, Sway } from './Motion';
 import { flutterFor, swayFor } from '@/lib/ambient';
 import { signed, toneLightness } from '@/lib/vary';
@@ -204,11 +206,21 @@ export function PartGeometry({ part, locked }: { part: ScenePart; locked: boolea
   // two. A fixture that cannot express its defect, which is why the gate for this is
   // `tests/parametric-caps.test.ts`'s "one dim reaches both" clause instead.
   const p = useEffectivePart(part);
+  // The piece's wood and fabric finish, for every surface it draws (`./part-finish`).
+  // The provider is ALWAYS there, holding `undefined` when nothing is chosen (the
+  // context's own default, so an unfinished piece draws exactly as before). Rendered
+  // only when a finish existed, the root's element type flipped on the first choice and
+  // React remounted every mesh in the piece — rebuilding each rounded box, and leaving
+  // the meshes `ShadowCaster` flags (it re-runs on size and shape, not on this) with
+  // no shadow until the next resize.
+  // Only the axes this piece offers: a sofa saved lacquered before its legs stopped
+  // being finishable must not keep a lacquer no control can show or clear.
+  const f = finishesFor(p, p);
   return (
-    <>
+    <PartFinishContext value={finishChoice(f.woodFinish, f.fabricFinish)}>
       <ShapeDispatch part={p} locked={locked} />
       <PartLight part={p} />
-    </>
+    </PartFinishContext>
   );
 }
 
@@ -443,7 +455,7 @@ function RugGeo({ part }: { part: ScenePart }) {
         <group rotation={[0, w > d ? Math.PI / 2 : 0, 0]}>
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.0092, 0]} receiveShadow>
             <planeGeometry args={w > d ? [d, w] : [w, d]} />
-            <SurfaceMaterial surface="fabric" color={base} roughness={0.98} map={rugMap(rugPattern(part.id), rugAspect([w, d]))} />
+            <FinishMaterial surface="fabric" physical color={base} roughness={0.98} map={rugMap(rugPattern(part.id), rugAspect([w, d]))} />
           </mesh>
         </group>
       </group>
@@ -524,8 +536,7 @@ function HardParts({ parts, bodyC, look }: { parts: HardPart[]; bodyC: string; l
           );
         }
         const { surface, ...plain } = mat;
-        // Not a bare meshStandardMaterial: a satin or cloth preset needs the physical one.
-        const material = <SurfaceMaterial surface={surface} {...plain} />;
+        const material = <FinishMaterial surface={surface} {...plain} />;
         if (p.kind === 'post') {
           return (
             <mesh key={p.key} position={p.pos} castShadow receiveShadow>
@@ -682,7 +693,7 @@ function LampShade({ part, color }: { part: ScenePart; color: string }) {
   // No hook: the footprint tests walk these renderers as plain functions, with
   // no React dispatcher, and two Color multiplies are not worth memoising.
   const emissive = spec ? new Color(color).multiply(new Color(hexFromKelvin(spec.kelvin))).getStyle() : '#000000';
-  return <meshPhysicalMaterial color={color} side={2} {...SURFACE.fabric} emissive={emissive} emissiveIntensity={glow} />;
+  return <FinishMaterial surface="fabric" physical color={color} side={2} emissive={emissive} emissiveIntensity={glow} />;
 }
 
 /** A standing lamp: `lampForm` draws it on a circle of the declared width, and the
@@ -917,7 +928,7 @@ function ShoeRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
         const tongues: InstanceItem[] = trims.flatMap((t) => t.tongue);
         return (
           <group key={i} position={[0, (i + 0.5) * gap, 0]} rotation={[-SHOE_TIER_TILT, 0, 0]}>
-            <BoxInstances items={slats} color={wood} surface={{ roughness: 0.7 }} />
+            <BoxInstances items={slats} color={wood} surface={SURFACE.wood} />
             {/* side rails the slats rest on, running front post to back post. Without
                 them every slat was a board floating 40 mm from the next, held by
                 nothing — a rack drawn as a stack of loose sticks. */}
@@ -1179,10 +1190,12 @@ function CurtainGeo({ part }: { part: ScenePart }) {
   const w = part.dimMM[0] / 1000;
   const h = part.dimMM[2] / 1000;
   const cloth = tint(part);
-  // Cloth hanging in folds from rings on the rod (`curtainCloth`): a pair of panels once
-  // it is wide enough, a fold per two pleats, each its own width and depth.
+  // Cloth hanging from rings on the rod (`curtainCloth`). Drawn: a pair of panels once it
+  // is wide enough, a fold per two pleats, each its own width and depth. Open: the same
+  // cloth folded up into a tied-back stack at each end of the rod, the rings with it.
   const pleats = moduleCount(w, PLEAT);
-  const drape = curtainCloth(part.dimMM, pleats);
+  const open = part.curtainOpen === true;
+  const drape = curtainCloth(part.dimMM, pleats, open);
   const rodY = h / 2 - 0.015;
   return (
     <>
@@ -1199,7 +1212,7 @@ function CurtainGeo({ part }: { part: ScenePart }) {
         </mesh>
       ))}
       {/* a ring round the rod wherever the cloth crosses the rod's line, holding its top */}
-      {curtainRings(part.dimMM, pleats).map((x, i) => (
+      {curtainRings(part.dimMM, pleats, open).map((x, i) => (
         <mesh key={i} position={[x, rodY, 0]} rotation={[0, Math.PI / 2, 0]}>
           <torusGeometry args={[CURTAIN_RING_R, 0.0035, 6, 18]} />
           <meshStandardMaterial color={DETAIL.brass} {...SURFACE.metal} />
@@ -1671,9 +1684,14 @@ function MadeGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
           blockStyle: b.blockStyle,
           locked: false,
         };
+        // The piece's finish wins over the block's own, as its colour does; a block's
+        // own finish is what it was packed in.
+        // Always a provider, for the remount reason `PartGeometry` gives.
         return (
           <group key={block.id} position={b.pos} rotation-y={b.rot}>
-            <ShapeDispatch part={block} locked={locked} />
+            <PartFinishContext value={blockFinish(block, part, b)}>
+              <ShapeDispatch part={block} locked={locked} />
+            </PartFinishContext>
           </group>
         );
       })}
@@ -1711,4 +1729,11 @@ function PlaneGeo({ part, locked }: { part: ScenePart; locked: boolean }) {
       <meshStandardMaterial color={color} />
     </mesh>
   );
+}
+
+/** A made piece's block's finish: the piece's own wins, as its colour does, and only on
+ *  the axes the block's model offers. */
+function blockFinish(block: Pick<ScenePart, 'shape' | 'made'>, part: Pick<ScenePart, 'woodFinish' | 'fabricFinish'>, b: Pick<ScenePart, 'woodFinish' | 'fabricFinish'>) {
+  const f = finishesFor(block, { woodFinish: part.woodFinish ?? b.woodFinish, fabricFinish: part.fabricFinish ?? b.fabricFinish });
+  return finishChoice(f.woodFinish, f.fabricFinish);
 }

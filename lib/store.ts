@@ -28,8 +28,9 @@ type ViewPreset = 'free' | 'front' | 'top' | 'iso';
  *  of their ids onto it. */
 export const LIGHTINGS = ['daylight', 'overcast'] as const;
 export type Lighting = (typeof LIGHTINGS)[number];
-/** Render quality — 'high' enables soft cast shadows, ambient occlusion and
- *  per-part procedural material maps. */
+/** Render quality — 'high' enables soft cast shadows, ambient occlusion and the
+ *  floor-bounce light. The procedural surface maps (`lib/textures.ts`) are on at
+ *  both; nothing gates them on quality, whatever this line used to say. */
 export type Quality = 'low' | 'high';
 
 type StudioState = {
@@ -41,6 +42,9 @@ type StudioState = {
    *  exclusive with part selection — selecting a wall clears the part selection
    *  and vice versa, so the Inspector shows one or the other. */
   selectedWall: number | null;
+  /** The floor is selected: the panel shows what it is made of. Exclusive with the
+   *  part and wall selections, by the same construction (each setter clears the rest). */
+  selectedFloor: boolean;
   hoveredPartId: string | null;
   viewPreset: ViewPreset;
   /** map of cabinet door/drawer id -> open progress 0..1 */
@@ -89,7 +93,7 @@ type StudioState = {
    *  it was scrubbed to yesterday. In history beside the lighting kind all the same
    *  — a theme sets both in one gesture, so undoing the theme has to put both back. */
   hour: number;
-  /** render quality (soft shadows + AO + material maps on 'high') */
+  /** render quality (soft shadows + AO + bounce light on 'high') */
   quality: Quality;
   /** auto set-dressing — decorative props on furniture surfaces */
   dressed: boolean;
@@ -113,6 +117,16 @@ type StudioState = {
    *  button and the right-click menu) open one dialog, and the Inspector is not
    *  mounted in every shell. Not persisted. */
   swapPartId: string | null;
+  /** Ctrl/Cmd + \ — everything but the room is put away: the top bar, both rails,
+   *  the floating canvas chrome, the Library card and the phone's toolbar and sheet.
+   *  Figma's binding for the same idea, so a designer's hand already knows it. Not
+   *  persisted, and cleared when the room is left: a room that opens with no way to
+   *  see a button reads as broken, not as a preference remembered. */
+  uiHidden: boolean;
+  /** The eyedropper (I) is armed: the next click on a piece, wall or floor picks up
+   *  its own colour for the selection instead of selecting it. See
+   *  `lib/eyedropper.ts`. Input state, never persisted or snapshotted. */
+  pickingColor: boolean;
 
   setSelected: (id: string | null) => void;
   /** set the whole selection at once (group click). primary becomes selectedPartId. */
@@ -120,6 +134,8 @@ type StudioState = {
   /** select a wall by footprint-edge index (or null to clear). Clears any part
    *  selection so the two never show at once. */
   setSelectedWall: (i: number | null) => void;
+  /** select the floor (or clear it). Clears any part or wall selection. */
+  setSelectedFloor: (on: boolean) => void;
   /** shift-click: add/remove one id from the selection. */
   toggleInSelection: (id: string) => void;
   setHovered: (id: string | null) => void;
@@ -127,6 +143,10 @@ type StudioState = {
   toggleOpen: (id: string) => void;
   /** monotonically-incrementing token used to nudge CameraRig to frame the selected part. */
   frameSelectedToken: number;
+  /** Bumped by `showDetails` — "put the Inspector on screen". The docked layout
+   *  answers through `railRightOpen` (set in the same write); the sheet layouts
+   *  hold their open panel in local state, so they watch this token. */
+  detailsToken: number;
   /** hidden parts (visibility toggle) — keyed by partId */
   hidden: Record<string, boolean>;
   /** Parts the user locked against **Fix** and **Shuffle** — keyed by partId.
@@ -176,6 +196,8 @@ type StudioState = {
   setTransformMode: (m: 'translate' | 'rotate' | 'scale') => void;
   setSnapMode: (m: 'off' | 'fine' | 'coarse') => void;
   setCatalogOpen: (open: boolean) => void;
+  setUiHidden: (hidden: boolean) => void;
+  setPickingColor: (on: boolean) => void;
   setSwapPartId: (id: string | null) => void;
   toggleGrid: () => void;
   toggleRail: (side: 'left' | 'right') => void;
@@ -188,6 +210,10 @@ type StudioState = {
   toggleAmbient: () => void;
   toggleDressed: () => void;
   frameSelected: () => void;
+  /** Bring the panel that edits the current selection into view, on every layout:
+   *  the right rail when docked, the Details sheet / tab below 1024px. A menu row
+   *  that only opened the rail did nothing on a phone, whose sheet never reads it. */
+  showDetails: () => void;
   toggleHidden: (id: string) => void;
   /** restore the whole hidden map from persistence (per-room, via RoomSync) */
   setHiddenMap: (h: Record<string, boolean>) => void;
@@ -260,6 +286,7 @@ export const useStudio = create<StudioState>()(
   selectedPartId: null,
   selection: [],
   selectedWall: null,
+  selectedFloor: false,
   hoveredPartId: null,
   viewPreset: 'iso',
   openState: {},
@@ -287,19 +314,23 @@ export const useStudio = create<StudioState>()(
   ambient: true,
   catalogOpen: false,
   swapPartId: null,
+  uiHidden: false,
+  pickingColor: false,
   frameSelectedToken: 0,
+  detailsToken: 0,
   pinned: {},
   hidden: {},
 
-  setSelected: (id) => set({ selectedPartId: id, selection: id ? [id] : [], selectedWall: null }),
-  setSelection: (ids, primary) => set({ selection: ids, selectedPartId: primary, selectedWall: null }),
-  setSelectedWall: (i) => set({ selectedWall: i, selectedPartId: null, selection: [] }),
+  setSelected: (id) => set({ selectedPartId: id, selection: id ? [id] : [], selectedWall: null, selectedFloor: false }),
+  setSelection: (ids, primary) => set({ selection: ids, selectedPartId: primary, selectedWall: null, selectedFloor: false }),
+  setSelectedWall: (i) => set({ selectedWall: i, selectedPartId: null, selection: [], selectedFloor: false }),
+  setSelectedFloor: (on) => set({ selectedFloor: on, selectedWall: null, selectedPartId: null, selection: [] }),
   toggleInSelection: (id) =>
     set((s) => {
       const has = s.selection.includes(id);
       const selection = has ? s.selection.filter((x) => x !== id) : [...s.selection, id];
       const selectedPartId = has ? (s.selectedPartId === id ? (selection[selection.length - 1] ?? null) : s.selectedPartId) : id;
-      return { selection, selectedPartId };
+      return { selection, selectedPartId, selectedWall: null, selectedFloor: false };
     }),
   setHovered: (id) => set({ hoveredPartId: id }),
   setView: (v) => set({ viewPreset: v }),
@@ -352,6 +383,8 @@ export const useStudio = create<StudioState>()(
   setTransformMode: (m) => set({ transformMode: m }),
   setCatalogOpen: (open) => set({ catalogOpen: open }),
   setSwapPartId: (id) => set({ swapPartId: id }),
+  setUiHidden: (hidden) => set({ uiHidden: hidden }),
+  setPickingColor: (on) => set({ pickingColor: on }),
   setSnapMode: (m) => set({ snapMode: m }),
   toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
   // Opens and closes. It does NOT touch the width, and that is a decision rather
@@ -413,6 +446,7 @@ export const useStudio = create<StudioState>()(
       return positions === s.positions && rotations === s.rotations ? s : { positions, rotations };
     }),
   frameSelected: () => set((s) => ({ frameSelectedToken: s.frameSelectedToken + 1 })),
+  showDetails: () => set((s) => ({ detailsToken: s.detailsToken + 1, railRightOpen: true })),
   toggleHidden: (id) => set((s) => ({ hidden: { ...s.hidden, [id]: !s.hidden[id] } })),
   setHiddenMap: (hidden) => set({ hidden }),
   togglePinned: (id) => set((s) => ({ pinned: { ...s.pinned, [id]: !s.pinned[id] } })),

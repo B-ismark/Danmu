@@ -88,7 +88,8 @@ owned by a deterministic geometry engine, not by a model.
    3D scene, 2D plan, inspector tree, catalog and decor all read from it.
 5. **No hard-coded design values.** Colours / spacing / type flow through tokens
    in `app/globals.css`, which is their sole source. Tailwind is present for
-   Preflight only — its theme is empty and no utility class is used anywhere, so
+   Preflight only — `globals.css` imports `tailwindcss/preflight.css` alone, so it
+   has no theme and generates no utility class, and
    every `className` resolves to a hand-written class in `globals.css`.
    **Three families were added late, because they had been escaping the rule.**
    *Content measure* (`--measure-page`, `--measure-page-prose`, `--measure-text`,
@@ -233,11 +234,40 @@ Two ways in:
    double-click on a shape starts that shape; a single click picks it and shows it
    beside the size fields.
 2. **Capture flow** — footprint → photograph room → check furniture → studio. Arriving
-   with `?then=photos` the same footprint page leads with *Continue to photos* (the
-   other way on becomes *Skip photos and start decorating*) and every screen on the route
+   with `?then=photos` the same footprint page leads with *Continue* (the
+   other way on becomes *Skip photos*) and every screen on the route
    carries a four-step tracker (`FlowStepper`: Shape · Photos · Furniture · Room). It is
    shown only on this route and its steps are marked done, never linked: the shape page
    MAKES a room, so a link back to it would start a second one.
+
+**On the photo route the shape is asked, never defaulted, and checked before the scan**
+(`lib/room-reshape.ts`, `components/studio/ShapeCheck.tsx`). Nothing reads a room's outline
+off its photos (rule 2; a square-on wall shot is the degenerate case), so the outline is the
+person's answer, and it is the most expensive one they give: every size taken off a photo is
+measured from the wall `wallFrame` finds in it. So the picker arrives with nothing chosen and
+asks *What shape is your room's floor?*, saying that most bedrooms are plain rectangles; the
+photos screen keeps *Your room: L-Shape · Change* under its title; and Continue opens *Does
+this look like your room?* — the outline with each photo pinned to the wall it will be
+measured as, and the shapes to swap to without leaving. A photo whose view has no wall
+straight ahead in the drawn outline (a U's Wall 1) is named there as the likely sign of a
+wrong shape. The decorating route still starts on Rectangle, because a wrong outline there
+costs a wall drag. The shape changes here only while it is still the picker's answer
+(`canReshape`): a room with a dragged wall or a saved arrangement shows its shape and says
+why it is not offered, rather than redrawing someone's work under it. A dragged wall is a
+stored `footprint` that differs from the preset's own (`isPresetOutline`), not merely a stored
+one — the studio writes the outline back on every shell save, so painting a wall stores the
+preset's polygon verbatim. A change keeps the photos on their walls, takes the new shape's
+typical size only while the size is still a guess (`roughSize`), and renames only a room
+still called after its old shape's starter. It **clears** two things keyed on the old
+outline: a scan (`detectedObjects`, measured from the old walls — the dialog says it will be
+looked for again, and the scan screen does), and wall paint (`wallColors`, keyed by edge
+index, which is a different wall in a different outline). While a shape is being written,
+Escape waits for it, so a failed write is said where the person is looking.
+
+**Still four photos, whatever the outline.** An L has six walls, and asking for one photo per
+wall would make a shortfall visible. It is not done: the four capture slots are the measuring
+model (`lib/capture-slots.ts`, `wallFrame`) and a fifth photo has no wall to be measured
+against. Recorded in `docs/what-is-still-open.md`.
 
 **The size is asked for on the shape picker, and skipping it is allowed** (D7). Three
 boxes under the outlines — width, depth, ceiling, in the user's unit — start at the
@@ -372,8 +402,8 @@ EXIF parser and deliberately **not** carried into the decision for that reason.
 > piece is built as (the row's subtitle names it, `sceneShapeFor`) and keeps the piece
 > (`keptAfterPick`), and Enter on the typed text alone is a plain rename. Unticking is
 > still the person's. A row that starts unticked says why, in a note under it: a
-> doubted outline reads "Left out: its outline does not look like a …" (and no size),
-> a probable repeat asks "Same … as on …?" with *Yes, same one* / *No, it's another*.
+> doubted size reads "Size doesn’t fit a …. Tick to keep." (and no number),
+> a probable repeat asks "Same … as on …?" with *Same* / *Different*.
 > The photo column is sized by `--scan-photo-w`, published by the page's
 > `ResizeObserver` from the pinned photo's height and aspect, so the rail sits beside
 > the photo rather than a screen away. While it runs the card shows
@@ -431,6 +461,11 @@ Furniture detection runs through a fallback chain, best-effort:
    export). They fail on disjoint classes: OIV7 owns monitors and windows, the
    world model owns fridges / ceiling fans / wardrobes / lamps / curtains. Both
    feed one pool of candidates in normalized space, resolved by a single NMS.
+   That NMS also drops a **headboard read as a sofa** (`partOfBed`): a "sofa" box
+   inside a kept bed’s box that ends in the bed’s upper half. The finder reads a
+   padded headboard with pillows as a sofa back — three photos of the field rooms,
+   none of which has a sofa — while a real sofa at the bed's foot ends where the
+   bed does. The local path only; the cloud path has not shown it.
 
    `resolveFile()` resolves each file's source **independently** — a clone that
    ran the pre-ensemble export script has only the OIV7 model locally, and picks
@@ -545,7 +580,10 @@ Furniture detection runs through a fallback chain, best-effort:
 2. **Gemini fallback and second look** — `lib/detection.ts`: one multimodal `@google/genai` call
    over all wall photos at once (so it can reason about object continuity across
    walls). BYO key, and nothing here counts calls against it: Google's own limit
-   error is what the user sees (`classifyDetect`). Key validated by
+   error is what the user sees (`classifyDetect`). Both this call and the key check
+   build their client through `lib/gemini-client.ts`, which pins the API version to
+   `v1beta` — SDK 3 moved its default to `v1`, and an SDK bump must not quietly
+   change what is sent with the user's key. Key validated by
    `lib/validate-key.ts`. It runs when the on-device pass finds nothing, **and as a
    second look whenever a key is set**: both lists go through `refineDetections`, so
    a piece both passes saw merges to one row (same photo by box overlap; across
@@ -593,7 +631,7 @@ Furniture detection runs through a fallback chain, best-effort:
 `lib/repeat-sightings.ts` is the app's *guess* (shared footprint on the floor; boxes in
 one photo that do not touch are two things): a probable repeat starts unticked and asks
 which row it repeats. `lib/sighting-links.ts` is the person's *answer* — a
-**Seen this already?** link on any row, and the hand-over when the kept row goes — set
+**link** icon on any row (it opens a *Same as…* picker in place of the row's note), and the hand-over when the kept row goes — set
 out under **The person can link what the guess missed** in §4. A link adds placement
 only, never size.
 
@@ -617,7 +655,7 @@ This is what makes Danmu trustworthy. All pure math, all covered by tests.
 | File | Role |
 |---|---|
 | `lib/geometry.ts` | Oriented rectangles (OBB) in the XZ plane; separating-axis overlap, gaps, face clearance, point-in-poly, nearest-edge. Also `Foot` — a footprint that may be **round**, meaning the ellipse inscribed in the OBB (a true circle when W = D, which is how round parts are authored, and the ellipse the renderer draws if an axis is scaled). A circle's bounding square is 27% bigger than the circle and all of it is in the corners, which is where the chairs go; `collidesAt` used to refuse a chair tucked diagonally under a round table for corners the table does not have. Containment is the exact closed form; two true circles use the closed-form lens area, and anything else round uses an inscribed 32-gon (99.4% of the area — inscribed on purpose, so a round piece is never reported as hitting what it does not touch). **One rotation convention, and it is three.js's:** `rot` is what the renderer assigns to `rotation.y`, so a part's front (local +Z) is `(sin rot, cos rot)`. Rotating the other way is invisible at 0°/180° and inverts every directional answer on the side walls — it was reporting "doors can't open" on wardrobes correctly snapped to the east and west walls. `localToWorld` / `worldToLocal` / `frontVector` are the shared helpers, pinned against three's own `Euler` by a test. A `Foot` may also carry **`cells`** — the rectangles a non-rectangular piece actually stands on (`lib/foot-cells.ts`; today only the L-shaped desk, whose open corner is floor). Area, containment, overlap, intersection, point hits, the settle's wall deficits and the clearance raster all read `footCells(f)`, so a desk can wrap a room's inside corner and a chair can tuck into its L; `footCorners` stays the envelope. `footFromPart` takes the part's `shape` for this. Two callers do not pass one and do not need to: `repeat-sightings` builds a circle, and `findSupportDetailed`'s mover is a piece looking for something to stand on, where the envelope is the conservative answer. |
-| `lib/photo-geometry.ts` | Pinhole camera at room centre + entered room dims → ray/plane intersection gives real position + W/H from any bbox. `CameraCal` carries the lens (`k`), and optionally the camera's `height` and `tiltRad`; absent values fall back to 1.5 m and level, which is what it always assumed. Tilt matters: 5° of ordinary handheld droop mis-reads distance by ~20%. Three placers, one per surface: `placeFloorObject` intersects the bbox's **bottom** edge with the floor (a vertical thing standing at one distance), `placeWallObject` uses the wall's known distance, and `placeCeilingObject` intersects the **middle** row with the ceiling plane and returns **no height at all** — a `GeoCeilingPlacement` is an `Omit`, so nothing downstream can read a measurement never taken. The middle row rather than an edge because a ceiling fan is a horizontal PLATE seen obliquely: its image spans a range of distances and the top of the bbox is its nearest rim, which reads a 1.2 m fan as 881 mm — further from the truth than the 1000 mm catalogue default it was meant to improve on. **Except when the top of the frame cuts the disc**, which moves the middle row out toward the far rim (a 1200 mm fan read 1748): then `discUnderTopCut` solves the disc from what the photo did see — the box's bottom row is the far rim exactly, since every image row is one forward distance on the slab, and each side is a tangent or the rim crossing the top row — keeping whichever of the four candidates redraws this box, and falling back on the middle row when none does, when the box is a sliver less than twice the fit's tolerance tall, or when the solved disc fails the middle row's gates or has its far rim past the framed wall (§ 49.13). It also **refuses** an intersection past the far wall instead of clamping to it, unlike the floor: a level 66° camera in a normal room sees no ceiling at all (the vertical half-angle is ~24°, so from 1.5 m a 2.8 m ceiling first enters frame 2.9 m away, past the wall being photographed), so a high pixel there is wall, and clamping it read a picture frame out as an undersized ceiling fan — the width being computed at the clamped distance rather than the real one. Ceilings need an ultrawide, a camera tilted up, or a tall room. **Every plane, bound and clamp in the module comes from `wallFrame(slot, footprint)`**, and the five signatures that used to take a `{width, depth}` now take a `Footprint`, so a bounding box cannot be handed to them. `wallFrame` names a WALL rather than a bound — of the walls facing this slot's camera and reaching the image's centre column, the nearest with nothing in between — so it answers a `t`'s stem at 1.21 m where the box around the room said 2.75, and answers null for the `u`'s north view, where the rig stands the lens on the notch's own wall. Both halves of the old ±half pair (`wallDistance`, `wallSpan`) are deleted. See **The ±half pair, retired** and **…and the box around a room that is not one**. |
+| `lib/photo-geometry.ts` | Pinhole camera at room centre + entered room dims → ray/plane intersection gives real position + W/H from any bbox. `CameraCal` carries the lens (`k`), and optionally the camera's `height` and `tiltRad`; absent values fall back to 1.5 m and level, which is what it always assumed. Tilt matters: 5° of ordinary handheld droop mis-reads distance by ~20%. Three placers, one per surface: `placeFloorObject` intersects the bbox's **bottom** edge with the floor (a vertical thing standing at one distance) — unless the frame cuts that edge off, or a nearer floor piece in the same photo hides it (`markHiddenFeet` in `lib/detect-refine.ts`: a nightstand seen past the mattress from the foot of the bed), when it reads the piece as far back as the room lets it and reports its sizes as bounds — `placeWallObject` uses the wall's known distance, and `placeCeilingObject` intersects the **middle** row with the ceiling plane and returns **no height at all** — a `GeoCeilingPlacement` is an `Omit`, so nothing downstream can read a measurement never taken. The middle row rather than an edge because a ceiling fan is a horizontal PLATE seen obliquely: its image spans a range of distances and the top of the bbox is its nearest rim, which reads a 1.2 m fan as 881 mm — further from the truth than the 1000 mm catalogue default it was meant to improve on. **Except when the top of the frame cuts the disc**, which moves the middle row out toward the far rim (a 1200 mm fan read 1748): then `discUnderTopCut` solves the disc from what the photo did see — the box's bottom row is the far rim exactly, since every image row is one forward distance on the slab, and each side is a tangent or the rim crossing the top row — keeping whichever of the four candidates redraws this box, and falling back on the middle row when none does, when the box is a sliver less than twice the fit's tolerance tall, or when the solved disc fails the middle row's gates or has its far rim past the framed wall (§ 49.13). It also **refuses** an intersection past the far wall instead of clamping to it, unlike the floor: a level 66° camera in a normal room sees no ceiling at all (the vertical half-angle is ~24°, so from 1.5 m a 2.8 m ceiling first enters frame 2.9 m away, past the wall being photographed), so a high pixel there is wall, and clamping it read a picture frame out as an undersized ceiling fan — the width being computed at the clamped distance rather than the real one. Ceilings need an ultrawide, a camera tilted up, or a tall room. **Every plane, bound and clamp in the module comes from `wallFrame(slot, footprint)`**, and the five signatures that used to take a `{width, depth}` now take a `Footprint`, so a bounding box cannot be handed to them. `wallFrame` names a WALL rather than a bound — of the walls facing this slot's camera and reaching the image's centre column, the nearest with nothing in between — so it answers a `t`'s stem at 1.21 m where the box around the room said 2.75, and answers null for the `u`'s north view, where the rig stands the lens on the notch's own wall. Both halves of the old ±half pair (`wallDistance`, `wallSpan`) are deleted. See **The ±half pair, retired** and **…and the box around a room that is not one**. |
 | `lib/exif.ts` | Reads the camera fields a photo carries about itself — 35 mm-equivalent focal length (→ `hfovFromFocal35`), orientation, compass bearing, and the shutter time. Pure byte parsing; browsers expose no EXIF API. **Does not read GPS coordinates**, deliberately: nothing needs them, and moving them from the file into IndexedDB would relocate the exposure rather than remove it. The shutter time is the one field read and then dropped: it exists to put a dropped set of photos back into the order they were shot in (`capture-slots`' `time` rung) and is never persisted or sent, which is what keeps it a weaker exposure than the coordinates next to it. Parsed by hand as UTC rather than by `Date.parse` — the EXIF form is not ISO 8601, so what a built-in does with it is implementation-defined, and the no-clock forms (`0000:00:00 00:00:00`, all spaces) and dates `Date.UTC` would silently roll forward are refused rather than sorted first. |
 | `lib/capture-slots.ts` | **Which wall a photo is**, as a ladder that reports which rung answered: `bearing` (its own compass tag against an anchor derived from the photos already placed), `time` (EXIF shutter order), `order` (arrival), `manual` (the user, who wins). Anchors are averaged as *directions* — 359° and 1° average arithmetically to 180°, the opposite side of the room — and an anchor whose own photos disagree by more than 30° is refused rather than believed, because a slot flips at 45°. Placement is incremental: an arriving photo never moves one already placed, so nothing shuffles under the user and no correction is downgraded to a suggestion. A bearing pointing at a wall that is already taken is **reported, not honoured** — two photos of one wall, or a magnetometer next to a fridge, look identical from here. **Vanishing points are not a rung**, though the plan proposed them: every shot frames one wall straight-on from the middle of a box, so the wall-parallel direction vanishes at infinity and the view axis at the principal point in *every* photo — an identical pair whichever wall is in front of the lens, with nothing in it labelled by world axis. The only signal that survives is that a long wall subtends a wider angle than a short one, which yields an axis and never a direction; the capture screen's wall-length label puts that on screen as a number instead, read from `wallFrame`'s own two ends. It also owns **moving placed photos around** — `swapSet` / `clearSlot` / `patchIfSame` / `describePlacement` — which lived in the capture screen as hand-written spreads until a read-through found three bugs in them, all the same shape: a fact about ONE photo written against a SLOT. A quality score, which is async, landed on whichever photo occupied that wall by the time it resolved (so moving photos mid-scoring relabelled the scores); a clash flag outlived the photo it named; and the live region said "0 photo added: ." when every wall was already full. **A clash flag's lifetime is stated there**: it survives nothing that moves a photo — a swap, a delete or a replace means the user is doing the assignment themselves, which is what the flag was asking for. |
 | `lib/device-tilt.ts` | Lens tilt at the shutter from `deviceorientation`, for the live-camera path only (EXIF has no tilt field). Reports a tilt only for an upright, unrolled phone — a wrong tilt is worse than none, since "none" is the level camera the engine already assumed. |
@@ -640,7 +678,7 @@ This is what makes Danmu trustworthy. All pure math, all covered by tests.
 | `lib/clearance-field.ts` | Circulation as a **field** rather than a list of pairs — see below. One 5 cm raster of the floor plus an exact Euclidean distance transform answers walkway width, reachability, turning space and crowding at once, and it also carries WHICH obstacle is nearest so a finding can name the pieces to select. |
 | `lib/dimension-ranges.ts` | `clampDims` — per-item sizing tiers (fixed / standard / flexible). **All sizes pass through this**, including every size read out of a scene file (§6a). A band may carry a `typical`, where an ordinary one of that SHAPE sits, for the shapes whose category's typical is a different kind (`bed-double` under a bed category whose typical is a single, `clothes-rack` under a wardrobe category whose typical is 2 m wide): `defaultAxisFor` reads it for an axis the photo could not see, so a double bed or a rail the frame cut is grown to its own typical size rather than to its category's. Also `ROOM_SIDE_M`, the one bound on a room's own side: the dims editor wrote `1` and `50` in a predicate and twice more into the sentences it shows, while `scene-store`'s wall-drag clamp independently held 40 — so a size you could type was a size a drag refused to reach. And a **ceiling is not a side**: `ROOM_HEIGHT_M` is its own bound, reached through `roomAxisRange` / `roomAxisWithin` so that neither consumer decides for itself. Sharing `ROOM_SIDE_M` let a room be one metre tall in two places — the editor gated all three axes with it, and `scene-file.ts` bounded an imported `height` with it — and a 1.65 m ceiling is what stranded the fan above. The check is now per-axis for a second reason: judging all three refused a width edit on account of a ceiling typed before the rule existed, and named the side range while doing it. **A bound crosses into the control in the control's own unit** (`boundsToUnit`, `lib/units.ts` — the pair, since neither end can tell alone whether rounding has left an interval): these ranges are metres, `RoomDimsEditor`'s fields are in the user's `dimUnit`, and handing the stepper a raw metre bound meant a 5 m room read `500.0` cm against a max of `50` — one press of the up chevron clamped it to 50 cm and the commit then refused the room the arrows had just produced, in four of the five units. The conversion rounds *toward the interior*, because 1.8 m is 5.90551 ft and a field at the foot step's one decimal renders that `5.9` — two millimetres below its own floor. The sentence under the fields reads its numbers off the same call, so what the user is told and what the arrows obey cannot come apart. **And an out-of-range ceiling in a FILE is clamped and reported, not fatal** — see §6a. `applyRoomEdits` also takes an optional per-axis **furniture floor** (plain numbers; the rule itself is `lib/room-floor.ts`) and reports WHICH rule refused as a value, `RoomRejection`, rather than leaving the caller to work it out by comparing the number it just sent against the floor it just passed in. The furniture stop is checked first and only while it is the binding one: typing 0.1 into a room holding a 2.4 m sectional is refused either way, and *"Sectional needs 2.4 m"* is an answer the user can act on where *"outside 2.4–50 m"* restates the field's own arrows — but below the hard floor there is no piece to name, so the static range answers instead. `ROOM_SIDE_EPS` lives here too, beside the bound rather than beside either consumer, because a typed number reaches a bound by one conversion while a **dragged wall** reaches it by repeated addition and lands a rounding error short: thirty-two presses of the plan's 50 mm step held a wall at 2.45 under a message saying its sofa needs 2.40. Two readers must agree — `wall-actions.ts` decides what to say and `scene-store.moveWall` decides what to do — and one with a tolerance and one without is a wall that stops for a reason no message can name. |
 | `lib/footprint.ts` | Footprint polygon math (preset shapes, containment, `offsetWall` / `wallOutwardNormal` for wall moves). The polygon — not `width`/`depth` — is the source of truth for room shape. **Which side of a wall is outdoors is a property of the polygon's WINDING** (`polygonSignedArea`), not of where its middle happens to be. It used to flip the edge perpendicular by testing it against `polygonCentroid`, which averages the vertices: exact for a convex room, and on a T that average sits in the notch beside the stem while on a U it sits between the arms — outside the floor — so every wall whose midpoint lay on the far side of it came back reversed. Measured: 2 of the T's 8 walls and 3 of the U's. `offsetWall` translates the edge along this vector, so `delta > 0` — documented as "push out / bigger room" — shrank the room on those five walls and `wall-move.ts` carried the furniture inward with it. Invisible on a rectangle, which is where every test for it had been written; `tests/footprint.test.ts` now sweeps every wall of every preset and asserts a step along the normal leaves the polygon and a step against it does not. |
-| `lib/wall-move.ts` + `lib/wall-actions.ts` | Moving a wall takes its furniture with it. The first is pure (who is attached, where they land); the second is the single action every wall-mover calls, spanning both stores. It is also where a refused wall move **says so**: it judges the prospective polygon against `lib/room-floor.ts` before asking the store, because `moveWall` returns 0 for every reason without distinguishing them, and it announces once per gesture rather than once per frame. **A room's size is not its shape**: the box bounds let a wall be pushed straight through another — a T's bar wall up through the north wall — because both sides stay in range while the floor folds over itself. `wallTravel` (`lib/footprint.ts`) is the shape half, read by this action for the sentence and by `moveWall` as a hard gate: no wall shorter than `WALL_MIN_M` (0.6 m, a walkable passage), no two walls that share no corner closer than it, sampled along the move so one big step cannot jump a wall clean through another and land clear. It stops a move only when it makes a number WORSE, so a room saved before the rule can still be dragged out of trouble — and a room already folded is not judged until it is unfolded, since mending one passes a wall through zero length. That refusal was silent on all four surfaces for as long as this file existed — `moveWallCarrying` returned the applied delta and not one of its four call sites read it — and the plan's arrow-key nudge was worse than silent, announcing *"moved in. Room is now 3.0 by 2.4"* on a press that had moved nothing. |
+| `lib/wall-move.ts` + `lib/wall-actions.ts` | Moving a wall takes its furniture with it. The first is pure (who is attached, where they land); the second is the single action every wall-mover calls, spanning both stores. It is also where a refused wall move **says so**: it judges the prospective polygon against `lib/room-floor.ts` before asking the store, because `moveWall` returns 0 for every reason without distinguishing them, and it announces once per gesture rather than once per frame. **A room's size is not its shape**: the box bounds let a wall be pushed straight through another — a T's bar wall up through the north wall — because both sides stay in range while the floor folds over itself. `wallTravel` (`lib/footprint.ts`) is the shape half, read by this action for the sentence and by `moveWall` as a hard gate: no two walls that FACE each other closer than `WALL_MIN_M` (0.6 m, a walkable passage), sampled along the move so one big step cannot jump a wall clean through another and land clear. A wall's own length is not bounded (since 2026-11-19): a neighbour may shrink to nothing and come out the other side, which is how an L is dragged square. **Shaping beyond the presets** is three pure functions in the same file: `splitWall` cuts a wall in two (either tab's wall right-click menu, the wall Inspector's *Shape* section); `prepareWallMove` doubles a corner where the moved wall's neighbour runs in line with it, so dragging half a split wall grows a square step instead of slanting the other half; `tidyFootprint` takes out a wall a drag left with no length, at the end of the gesture (`endWallGesture`), never mid-drag, where renumbering would pull the wall out from under the pointer. Each returns a `Reshape` saying where every wall went (`map`) and what each new wall was made from (`from`), so wall colours (`remapWallRecord`) and the selected wall follow their walls. `joinWalls` undoes a split. It stops a move only when it makes a number WORSE, so a room saved before the rule can still be dragged out of trouble — and a room already folded is not judged until it is unfolded, since mending one passes a wall through zero length. That refusal was silent on all four surfaces for as long as this file existed — `moveWallCarrying` returned the applied delta and not one of its four call sites read it — and the plan's arrow-key nudge was worse than silent, announcing *"moved in. Room is now 3.0 by 2.4"* on a press that had moved nothing. |
 | `lib/room-floor.ts` | **How small the room may get, given what is standing in it.** `furnitureFloor(parts, axis)` is the largest world-space extent any single piece needs along that axis — rotated, through `footExtentAlong`, so a round table needs its diameter rather than its bounding box (248.5 mm apart on a 1200 mm piece). **Every part counts**, and the filter that looks like it belongs here does not: `floorBlockers` drops rugs, wall-hung items and anything under 250 mm tall because it answers "what gets in a walker's way", while a 3 m rug needs 3 m of floor exactly as a 3 m sofa does. A NECESSARY condition, not a sufficient one — on an L or a T a piece can still fail to fit the bay it stands in, and that remainder is `clearance.ts`'s to report. `roomFloor(stop, current)` then clamps to the room's **current** side, which is the half that is easy to omit and invisible afterwards: a room can already be narrower than something in it, and an unclamped floor sits above the current width, so `NumberField` clamps the value up and one chevron silently grows the room while a wall drag outward is refused for still being under the piece. Two consumers, which is why it is a value: `RoomDimsEditor` → `applyRoomEdits` (a plain number per axis, so `dimension-ranges.ts` never learns about `ScenePart`) and `lib/wall-actions.ts`. `floorRefusal` is the shared sentence, and its `fits` flag is the difference between a true one and a false one — when the room already does not hold the piece the floor is pinned to the current side, so a phrasing built around the bound would announce that a 4 m sectional "needs 3 m". |
 | `lib/announce.ts` | The studio's one-sentence live region, as a **channel** rather than a component: `announce()` plus the `ANNOUNCE_EVENT` its listener reads. It was three lines inside `KeyboardShortcuts.tsx` next to the `StudioAnnouncer` that renders it, which was fine while every caller was a component. It stopped being fine when a rule in `lib/` had something to say — nothing in `lib/` imports from `@/components` — and the alternatives were inverting that direction or handing a reason back to four call sites to render four ways, which is the `layout-rules.ts` scar. Dispatch here, rendering still there. |
 | `lib/room-openings.ts` | **Where a room is entered, and where its light comes from.** Two rules over the footprint's own edges, and no per-preset constants: the door goes on the shortest **outer** wall that can hold one, set against a corner so the wall keeps one long usable run; the window faces the door, and a room over 18 m² gets a second on the *shorter* side wall, because the longest wall is the room's best furniture wall and glazing it costs the room its focal wall. Until this existed no preset had either, and the consequences were not cosmetic: `roomProfile.apertures` was empty, so `navigabilityCost` returned 0 by its own no-door guard and the solver's reachability pass was inert on every new room; `entranceComponents` returned null, so the report's `reach`, `cut-off`, `door` and `entry` rules never fired; the `desk ← window` relation was unreachable; and — the reason anyone noticed — **with no door, no wall had a reason to be the back wall**, so the seeder chose by arithmetic and the result read as arbitrary. |
@@ -774,7 +812,7 @@ five beds, all ticked. `lib/repeat-sightings.ts` is the **soft** half of the sam
 decision and deletes nothing. It asks what a person looking at the list asks —
 *could these two rows be standing in the same spot?* — and answers with the index of
 the row a sighting probably repeats. The review leaves that row unticked and asks
-*Same bed as on Wall 1?* — **Yes, same one** links it (below), **No, it’s another** ticks it back — one tap, which is
+*Same bed as on Wall 1?* — **Same** links it (below), **Different** ticks it back — one tap, which is
 the asymmetry the merge argues for: a real piece that never appears is worse than a
 duplicate, so the duplicate is paid for once on the list rather than in the studio.
 The rule is two facts about rooms, not about detectors:
@@ -802,7 +840,7 @@ disagree about it.
 
 **The person can link what the guess missed** (`lib/sighting-links.ts`). The review
 list follows the wall tab — one wall's pieces beside that wall's photo, with **All
-walls** for the check before Continue — and every row offers *Seen this already?*, a
+walls** for the check before Continue — and every row offers a link icon (*Same as…*), a
 pick of kept pieces (same kind first, other walls first). A link is the later row's
 `sameAs`, the uid of the row it repeats (never an index: a delete re-numbers indices),
 kept one level deep so a bed on three walls is one row with two linked to it. A linked
@@ -942,8 +980,11 @@ the judge's own strict repairs never reach it. The scan screen used to say so on
 width is an estimate* and a *Measured about 1.27 × 0.27 m* sentence. Both are gone: a
 scanned piece is built at an approximate catalogue size (`approximateDims`, rule 2's
 decision of 2026-10-03), so the screen says "typical size" and prints no measurement to
-qualify. A row the judge doubts starts unticked with *Left out: its outline does not look
-like a …. Tick it if it is one* and no size in it. The cut and bounded reasoning below still
+qualify. A row the judge doubts starts unticked with *Size doesn’t fit a …. Tick to keep.*, with no
+number in it. It says SIZE rather than "does not look
+like" because the field test of four real rooms (88 doubted rows) found about a third were
+wrong words and two thirds correctly named pieces read at the wrong size, the photos having
+been taken from doorways and low down rather than the room's centre at chest height. The cut and bounded reasoning below still
 decides the placement and the verdict. A piece cut only at its FOOT was seen whole across
 and to its top, but its distance is the wall's rather than its own: it is read at the far end
 of where it could stand, its back on the plaster at its kind's typical depth. **It is judged at
@@ -1127,7 +1168,8 @@ out of `clearance.ts` and a comment asking that they be kept in step.
 ### The calibration ladder
 
 `calForPhoto` (`lib/photo-geometry.ts`) resolves one `CameraCal` per photo, from what the
-detect screen's `buildCals` read out of it. The wall-floor line
+detect screen's `buildCals` read out of it, and `calsForRoom` then reconciles the set
+(below). The wall-floor line
 ties focal length, camera height and tilt together in **one** equation, so it can
 solve for exactly one unknown — which one depends on what the photo already told
 us:
@@ -1136,8 +1178,31 @@ us:
 |---|---|---|
 | EXIF focal length | **camera height** | The lens is known, so the 1.5 m guess (±17% on everything) becomes a measurement. |
 | its own perspective | **camera height** | `lib/vanishing-point.ts` reads the lens out of the geometry — see below. |
-| nothing | **focal length** | The original path, assuming 1.5 m. Still correct, no longer the only one. |
+| nothing | **focal length** | The original path, at the assumed 1.5 m. Still correct, no longer the only one. Its height is never replaced by the room's shared one: the line ties it to the lens it solved. |
 | neither, or no floor line | — | A typical phone lens: 66° across the photo's **long** side, so ~52° across an upright 4:3 photo. It is the sensor's field, not the frame's — read upright as 66° across, a wall piece came back a third too big (§ 49.1). |
+
+**A line is spent on a low height only where the floor could be in the picture.**
+`findFloorLine` always returns the strongest low edge, and on a 1x lens a level phone
+at chest height 2–3 m from a wall does not show the wall's foot — so the edge is a
+sofa top or headboard, and the height fitted from it is knee height. `calForPhoto`
+refuses a fit below 1.2 m (`STANDING_MIN_HEIGHT`) when the junction would sit below the
+frame for a standing camera on that lens and tilt. A fit at or above 1.2 m is kept
+either way: there the floor really can be in frame (a 1.2 m camera on an 80° lens sees
+it at 0.977), and the geometry cannot tell that photo from furniture, so it is the
+HEIGHT that decides. Field test (four real rooms, true heights read off the source
+panoramas): four of the five fits the first, height-blind version refused were furniture
+at 0.84–1.05 m against 1.4–1.5 m; the fifth was a camera genuinely held low, which costs
+the lounge (~0.9 m) its fit — the price of the rule, written down rather than hidden.
+
+**The four photos are one camera — when they agree.** `calsForRoom` runs the ladder per
+photo, then looks for the largest group of fitted heights within 20% of each other. Only
+if that group has two or more members AND is a majority of the fits does the room have a
+height: its median goes to the photos that measured none (instead of the 1.5 m guess) and
+replaces a fit outside the group. Otherwise nothing is shared — the seaview suite fitted
+1.46 and 1.01 (a sofa top), and the median of the two, 1.24, was a height nobody held.
+A height the phone gave is never replaced nor counted, and a lens-less photo that solved
+its lens from its own line is left alone. The person stands in one spot and turns; their
+hands do not change height between walls.
 
 **The middle rung is for photos that arrive with nothing.** A room is a box: three
 families of parallel lines, mutually perpendicular. With the principal point at
@@ -1170,8 +1235,9 @@ vanishing points, or not at all; a measured device tilt outranks an inferred one
 longer asked for: the capture screen has no field for it and `useSettings.camHeightM` is deleted (an
 old saved value is dropped on load). The rig assumes `CAM_HEIGHT` (1.5 m); a capture whose stored
 `pose.heightM` came from an older version keeps it. Only when a lens is known does the detect screen
-fit the real height to the wall-floor line (`calForPhoto`); with no lens the same line solves the focal
-length and the height stays at 1.5 m.
+fit the real height to the wall-floor line (`calForPhoto`), and a height the photos agree on is
+shared with the ones that measured none (`calsForRoom`); with no lens the same line solves the focal
+length at the assumed 1.5 m.
 
 **The fourth assumption is the unmeasured one, and it has now been priced.** The rig's
 header names four: camera at the room centre, at a known height, level, and **framing one
@@ -1547,6 +1613,27 @@ pair and they are **one row**, and the measured one survives in either photo ord
   it a hover outline and the shared `HoverCard` it never showed. A right-drag on a
   3D view with no menu behind it reads as broken, so do not hand the button back to
   the camera.
+- **A wall has its own menu, in both tabs** — paint it (*Paint this wall…* opens the
+  panel holding its colour on every layout — `showDetails` opens the docked rail and
+  raises the phone / tablet Details sheet, which never read the rail's flag), put a window or door where it was pressed, push it out
+  or pull it in 10 cm, split it there or join it to a neighbour in line. A wall used
+  to answer a right-click with the room's menu in 3D, and in the plan a wall piece
+  drawn on the line (the TV) took the press. **Which surface a 3D press SEES** is
+  `firstSurface` (`lib/pick-through.ts`): the first hit that is a drawn mesh, not a
+  helper, not hidden, not colour-less — `hits[0]` is the shadow-only ceiling on
+  every dollhouse press. The wall's index comes from the hit POINT through
+  `nearestWall` (`lib/footprint.ts`), never the mesh's own number, because
+  `wallSegments` skips degenerate edges. **In the plan, plaster vs piece** is
+  `wallUnderPress` (`lib/menu-target.ts`): bare floor in the band is the wall's; over a
+  wall piece the room side is the piece's and the far side the wall's (the plan draws
+  a TV straddling the line, so no width "on the plaster" separates them, and a draft
+  that tried handed the TV's body to the wall); a floor or ceiling piece keeps its
+  press. A wall piece's own menu offers **The wall behind it…**, so each is one row
+  from the other. And **the right button never starts a plan drag** — it did, on
+  walls and pieces both, and on a platform that raises `contextmenu` on the press it
+  left a wall drag un-ended and hover frozen, so the next right-click on a TV opened
+  the wall's menu. Pieces also gained **Keep where it is** (Ideas' lock, under Ideas'
+  own words) and the room menu **Change the floor…**.
 - **Alt-click chooses between pieces that overlap on screen** — the one question a
   click cannot answer, since only the frontmost handler runs. It selects the
   topmost, and opens a **third** kind of menu listing everything under the pointer
@@ -1590,7 +1677,18 @@ pair and they are **one row**, and the measured one survives in either photo ord
 
 ### Walls — `RoomShell.tsx`, `WallHandles.tsx`
 - Click a wall (3D or 2D plan) to select it — mutually exclusive with part
-  selection (`useStudio.selectedWall`). Shows a Wall panel in the Inspector.
+  selection (`useStudio.selectedWall`). Shows a Wall panel in the Inspector, which
+  carries the walls' finish (one for the room) beside the wall's own colour.
+- **The floor is selectable the same way** (3D only): a still click on it sets
+  `useStudio.selectedFloor` and the Inspector shows the Floor panel — the same
+  `FloorFinishEditor` the rail's Floor section holds. Its finish used to live only in
+  that shut section. The four selections (part, multi, wall, floor) are exclusive by
+  construction and ride undo together (`lib/history.ts`). A click on the floor or a
+  wall must be STILL (`STILL_PX`, 2 px from press to release): R3F hands an object its
+  click whenever the press began and ended on it, so without the gate every orbit that
+  started and ended on the floor would open its panel. A click on the floor therefore
+  no longer deselects a piece into the empty panel — Esc, Done, or a click beyond the
+  room does.
 - **Paint**: per-wall swatch / hex, or **Apply to all walls**. Stored per
   footprint-edge index in `room.wallColors`.
 - **Move / resize**: drag the selected wall's handle (3D) or edge (plan). The 3D
@@ -1719,6 +1817,27 @@ pair and they are **one row**, and the measured one survives in either photo ord
   it and was removed in review because it changed nothing a person could see. A
   room saved with one still loads; the value is ignored, and a room file does not
   write it out.
+- A **Finish** section beside it, and it is NOT that row back. It offers only what the
+  piece draws — **Wood** (Natural / Painted / Lacquered) and **Fabric** (Linen / Velvet /
+  Bouclé) — and every option changes what the surface LOOKS like: painted wood loses the
+  grain's colour and keeps a faint relief, lacquer is a mirror-sharp highlight, velvet
+  drops the weave for a crushed pile and a tight edge sheen, bouclé is deep loops.
+  `tests/finish-visibility.test.ts` holds each one to ×3 against its default on tone,
+  relief, gloss or sheen, prints the table every run, and shows the deleted Satin step
+  failing the same bar. Which pieces get which control is `WOOD_SHAPES` /
+  `FABRIC_SHAPES` (`lib/part-finish.ts`), derived by walking every renderer and
+  asserted equal in both directions (`tests/part-finish.test.tsx`), so a frame, a lamp
+  shade or the clothes on a rack count and nothing gets a control that does nothing.
+  **A trim is not a finish:** a surface is offered only where it is at least
+  `FINISH_MIN_SHARE` (10%) of the piece's outer area at its Library size. A sofa's,
+  armchair's and ottoman's wood is their legs — 1–2% — so they offer Fabric only, and
+  the legs keep their stock wood (`finishesFor` filters at render time too, so an old
+  record's wood finish on a sofa draws nothing). The least-wood piece still offered is
+  a picture frame at 24%, and the test holds the line inside that gap and prints the
+  measured shares every run.
+  Applied through one context (`components/three/part-finish.tsx`) read by `Box`, the
+  instanced sets and `FinishMaterial`, so no renderer can be missed. The fields are
+  `woodFinish` / `fabricFinish`, never `finish`, so the old row's value stays dead.
 
 ### Scanned pieces are approximate — decided 2026-10-03
 
@@ -1824,7 +1943,7 @@ it. That is closed now, and it was bigger than the case before it.
 `wallFrame` names a wall rather than a bound: of the walls whose INNER face is turned
 toward this slot's camera and which reach the image's centre column, the nearest, provided
 nothing stands between it and the lens. Measured at the dimensions the layout picker ships
-— reachability is one press, since *"Photograph my real room first"* is offered for
+— reachability is one press, since *"Start with photos"* is offered for
 whichever preset is selected — and printed on every green run:
 
 | preset · slot | box said | the wall is | a 700 × 500 print read |
@@ -2177,6 +2296,72 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   `PlantBody`, the floor plant's own geometry at tabletop size.
 
 ### Lighting, realism & motion
+- **Every surface has a texture, and it is mostly TONE** (`lib/textures.ts`,
+  `components/three/materials.ts`). Wood, fabric, brushed metal, the floorboards and
+  the plaster of the walls and ceiling each carry three procedural greyscale maps:
+  relief (`normalMap`), where the sheen breaks (`roughnessMap`) and a tone layer
+  (`map`) multiplied over the material's `color`. The tone layer is the part that
+  makes them visible. The first kit shipped relief only, to keep recolours intact, and
+  measured on a lit swatch at the studio's viewing scale it changed the picture by
+  0.6 grey levels in 255 on wood and fabric and 0.3 on the floor — under soft image
+  light a bump only shows where a light rakes across it. Grain reads as grain because
+  latewood is darker; a floor reads as boards because no two are the same shade. The
+  layer is grey and never above 1, so a recolour keeps its hue and the darkest grain
+  line is still ~60% of the chosen colour; `tests/surface-textures.test.ts` pins a
+  floor under each surface's tonal spread and relief so the kit cannot fade back to
+  invisible without a red test.
+  **Scale is metres.** Each set has a `tileM`, and a texture only means "metres" on
+  geometry whose UVs do: the floor and walls (`ShapeGeometry` takes UVs from the
+  outline), every textured `Box` (rewritten by `lib/surface-uv.ts`, grain up a door
+  and along a top) and all cloth, which `lib/soft-goods.ts` now builds with UVs laid
+  by arc length. Cloth had **no UVs at all** before, so cushions, duvets and curtains
+  carried a fabric texture that three sampled at a single texel — measured, exactly
+  zero detail added to the most-looked-at surface in the room. Primitives with 0..1
+  UVs per face (cylinder legs, instanced boards) still show the texture at their own
+  scale.
+  **The ceiling is drawn now, from below only.** A second mesh beside the
+  shadow-only one, its back face looking down into the room: it appears when the
+  camera is under it — orbiting low, looking in at eye level — and culls the moment
+  the camera rises above it, so the dollhouse view is untouched. On `low` quality,
+  which has no floor-bounce light, it carries a faint emissive stand-in for that
+  bounce, or it read as a brown lid. Generation is deterministic (a seeded RNG, so a
+  floor's boards do not reshuffle on reload) and costs ~0.4 s of main-thread time the
+  first time a room opens, measured in a software-rendered headless Chromium.
+- **The walls are a choice of finish too** (`lib/wall-finish.ts`, the left rail's
+  **Walls** section in `components/studio/WallFinishEditor.tsx`): plaster (the default,
+  and the ceiling's), smooth paint, limewash, vertical panelling, brick in a running bond
+  and bevelled metro tile, with matching or contrast mortar/grout on the last two. ONE
+  finish for the room, multiplying each wall's own paint colour — a finish is how a room
+  was built, a colour how it was painted — so a pale wall over brick is painted brick.
+  `RoomData.walls` is optional for the floor's reason and travels in the scene file.
+- **A finish is prepared without freezing the page.** Building brick, tile or stone
+  takes a few hundred milliseconds of main-thread work the first time. `useStagedMaps`
+  (`RoomShell.tsx`) keeps the old finish on screen, marks the new one pending
+  (`lib/finish-loading.ts`), lets a frame paint, then builds; a newer choice cancels
+  the older build, and a stale finish cannot clear the newer one's state. The editors
+  show "Laying the new floor…" / "Finishing the walls…" with a spinner in an
+  always-mounted live region, faded in after `--dur-quick` so a quick build never
+  flashes one. The room's first finish is built synchronously, so a room never opens
+  on the wrong floor and then changes.
+- **The floor is a choice of material** (`lib/floor-finish.ts`, the left rail's
+  **Floor** section in `components/studio/FloorFinishEditor.tsx`). Six kinds —
+  planks, herringbone, ceramic tile, stone, concrete, carpet — each with the module
+  a fitter would name (board width, block width, tile or slab side) from a short
+  list rather than a free number, grout (matching or contrast) on tile and stone,
+  and its own six swatches plus the mixer. The textures are the same three-map kit
+  as every other surface, drawn per choice by `floorFinishFields` and kept in a
+  four-entry cache, so switching back is instant; stone is the slowest at ~0.4 s
+  the first time. **Grout can only be darker than its tile**, because the tone map
+  multiplies the chosen colour — a pale joint on a dark tile is a second colour and
+  a different shader, and is not offered. Each repeat holds whole modules (a 900 mm
+  tile repeats every 1.8 m, never mid-tile), and tile and stone are drawn at 1024
+  texels so a 3 mm joint survives a large tile. **An unchosen floor is the floor the
+  app always had** — 200 mm pale planks — so `RoomData.floor` is optional and every
+  older room opens unchanged. It travels in the scene file and is read back through
+  `readFloorFinish`, which snaps an off-list size to the nearest one and reports
+  whatever it dropped. `tests/floor-finish.test.ts` pins the herringbone tiling
+  (each point covered exactly once), seamless repeats, visible joints, colour
+  preservation and the codec.
 - **Fixtures emit real light** (`components/three/PartLight.tsx`, `lib/light-units.ts`).
   A lamp carries `light?: { lumens, kelvin, coneDeg? }` on its `ScenePart`
   (defaults per shape in `scene-spec.ts`), and the Inspector edits it in those
@@ -2501,24 +2686,21 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   drops it silently on a standard one — `tests/sheen-material.test.ts` holds the
   hand-written materials to that. Lamp shades glow with the bulb inside them
   (`shadeGlow` in `lib/light-units.ts`).
-- **Wood and floor are procedural and seeded** (`lib/wood-grain.ts`, `lib/texture-pack.ts`):
-  one pure field per texel gives a tone, a height for the normal map and a roughness
-  multiplier, periodic in both directions so the tile has no seam. The tone is a
-  **modulation** multiplied over the user's colour and held to `[TONE_MIN, 1]` — the one
-  sanctioned albedo map, and it never replaces the colour, so a recoloured cabinet is still
-  the colour picked, with figure in it. `lib/grain-uv.ts` re-projects a box's UVs in
-  metres with V along its longest side, so a worktop and a leg carry wood at the same scale
-  and every board's grain runs along it rather than across. The 512 px maps are ~0.2 s of
-  arithmetic, so `lib/textures.worker.ts` builds them off the main thread; `lib/textures.ts`
-  falls back to building them inline (tests, no module workers, a worker that failed), and
-  the same seed gives the same bytes either way.
-- **The canvas veil** (`components/studio/CanvasVeil.tsx`) is opaque paper over the
-  canvas while a room is not the room yet: while its three IndexedDB parts load (so the
-  previous room never shows), until the first frame (shader compilation), and on the 3D tab
-  until the wood and floor maps arrive — so surfaces never visibly gain their grain a moment
-  after the room appears. Its words fade in after a beat, so a fast load is paper and not a
-  flash of text. `MaterialBudget` in `Room.tsx` starts the textures at mount, alongside
-  shader compilation, so that third wait is usually never seen.
+- **Woven patterns** on soft goods (`lib/cloth-pattern.ts`, `clothMap` / `rugMap` in
+  `lib/textures.ts`) ride on the finishes system's textures: a garment's stripe, gingham or
+  twill is a grey modulation over its colour, tiled per METRE because soft-goods lays its UVs
+  by arc length, so a stripe is the same width on a shirt as on a coat; a rug's border,
+  lattice or kilim bands are drawn on its own 0–1 top, sized to the rug's aspect so the
+  border is as wide along the sides as across the ends.
+- **Physical-only presets** (`sheen`, `clearcoat`, …) are listed by `PHYSICAL_SURFACES`,
+  which is DERIVED from the presets in `materials.ts` rather than kept by hand — the satin
+  wood's clearcoat put `woodSatin` on it beside the cloths. `Box`, `InstanceMaterial`
+  and `FinishMaterial` all read it, finished or not, so a satin top's round legs keep
+  their clearcoat.
+- **Curtains** hang from rings on the rod: drawn, a pair of panels once 1 m wide, folds of
+  uneven width and depth with a ring where each crosses the rod's line; open (main's
+  `curtainOpen`), the cloth and its rings are gathered into a tied-back stack at each end.
+  An open curtain covers no window, for the glass and the glow below alike.
 - **Glass** (`components/three/GlassMaterial.tsx`) is real transmission on High — the room
   refracted through the pane, its tint an ABSORPTION (`attenuationColor`), never `color`,
   which would tint the whole garden — and the old translucent sheet on Fast. Transmission
@@ -3809,7 +3991,7 @@ list that looks empty.
 
 | Wait | What it shows | Where |
 |---|---|---|
-| **A room opening** | `CanvasVeil`: opaque paper over the canvas and its floating chrome, "Opening your room…" until `RoomSync`'s three reads are in (`useScene.hydratedRoomId`, set only there, reset at the start of every load), then on the 3D tab "Building the 3D view…" until the first frame (`Room`'s `onFirstFrame`). Before it, the studio drew whatever the store still held: the previous room, or the starter room. The words arrive after a beat (`.veil__say`), so a one-frame load is a frame of paper, not a flash of text. `StudioShell`'s pre-layout "Setting up your studio…" uses the same look. | both room tabs |
+| **A room opening** | `CanvasVeil`: opaque paper over the canvas and its floating chrome, "Opening your room…" until `RoomSync`'s three reads are in (`useScene.hydratedRoomId`, set only there, reset at the start of every load), then on the 3D tab "Building the 3D view…" until the first frame has been DRAWN — not merely begun — without an uncaught error (`lib/first-frame.ts`, via `Room`'s `onFirstFrame`). Three broken frames in a row, or a loop that stops after one, keep the veil up with "The 3D view could not draw this room" and a **Switch to Smoother and reload** button (`roomHost.failed`), because a render that throws leaves a dark canvas that hover still raycasts into — the n8ao crash looked exactly like that. Before it, the studio drew whatever the store still held: the previous room, or the starter room. The words arrive after a beat (`.veil__say`), so a one-frame load is a frame of paper, not a flash of text. `StudioShell`'s pre-layout "Setting up your studio…" uses the same look. | both room tabs |
 | **A press that takes a while** | The button says so (`Fixing…`), and at **full strength**: `.ds-btn[aria-busy="true"]:disabled` undoes the disabled rule's half opacity, which had made the spinner faint and the button read as switched off. After `SAY_WORKING_AFTER_MS` (600 ms) `toastWhile` also puts up a working toast ("Arranging your room…"), taken down when the work settles either way, so the result toast is the only card left. Under 600 ms nothing extra is said, since a card that flashes for a frame is flicker. It needs the arranging worker: on the inline fallback the solve holds the thread and nothing can paint anyway. | Fix, Try a fix, Re-fit |
 | **A search** | Placeholders the shape of what is coming (`.ds-skeleton`, breathing) and a live region saying "Finding more…". | the ideas gallery |
 | **A list being read** | `.ds-skeleton--row` rows and an `sr-only` status, instead of the empty-state sentence. "No saved layouts yet", "No rooms yet", "No room is open" and a room briefly called "Living Room" were all said during the read, about rooms that had layouts, rooms and names. | Layouts, the room switcher, Settings, the top bar's name, the workspace |
@@ -4049,8 +4231,9 @@ reports a `next.config.mjs` key it does not recognise as a warning and builds an
 a setting that silently stopped meaning anything. (Up to Next 15 the same grep caught
 `next build`'s own ESLint pass linting nothing while exiting 0; Next 16 removed that
 pass, so `pnpm lint` is the only lint gate.) `tests/toolchain.test.ts` pins what the
-lint config itself must keep: ESLint >= 9, `next/typescript` extended, the config not
-ignoring itself, and the classic React hook rules on while the React Compiler's are
+lint config itself must keep: ESLint >= 9, `next/typescript` extended, every bundled
+plugin family (React, hooks, jsx-a11y, import, Next) still reporting a defect end to
+end, the config not ignoring itself, and the classic React hook rules on while the React Compiler's are
 deliberately off.
 
 Next's build cache (`.next/cache`) is carried between runs, keyed on the lockfile

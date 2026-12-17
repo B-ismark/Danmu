@@ -31,6 +31,13 @@ describe('curtain cover', () => {
       expect(backlitCurtains([win, cur]).size).toBe(0);
     }
   });
+  it('an open curtain, gathered to the ends of its rod, neither hides the glass nor glows', () => {
+    const { win, cur } = pair(0);
+    const opened = { ...cur, curtainOpen: true } as ScenePart;
+    expect(coveredShare(win, [opened])).toBe(0);
+    expect(hiddenWindows([win, opened]).size).toBe(0);
+    expect(backlitCurtains([win, opened]).size).toBe(0);
+  });
   it('a curtain over half the window leaves it showing, but is still backlit', () => {
     const { win, cur } = pair(0, 0.1, 0.3, 600);
     expect(coveredShare(win, [cur])).toBeCloseTo(0.5, 1);

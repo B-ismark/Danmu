@@ -563,8 +563,9 @@ backend, no account. The 3D studio *is* the product.
    word — do not "fix" it to `--edge`, which puts two outlines on every button. Text on a
    filled surface uses `--on-accent` / `--on-ink`, never `#fff`. z-index comes
    from the `--z-*` scale only, including `--z-sticky-local` for a sticky header
-   inside its own scroll box. Tailwind is present for Preflight only — no utility
-   classes are used and its theme is intentionally empty, so `globals.css` is the
+   inside its own scroll box. Tailwind is present for Preflight only — `globals.css`
+   imports `tailwindcss/preflight.css` alone, so there is no theme and no utility
+   class exists to use, and `globals.css` is the
    sole token source. **Any layer that cannot read a custom property** — the 3D
    scene, the floor-plan canvas export, **and the web manifest** — reads
    `lib/scene-palette.ts` (`SCENE`, `PLAN`, `defaultBodyColor(category, shape)`) or,
@@ -794,7 +795,7 @@ reader is an assertion is caught by that test, which is the good outcome; the ba
 one is deleting the test as well to make the sweep look right.
 
 The `--disableConsoleIntercept` on `pnpm test` is load-bearing, not tidy-up.
-vitest 4's default reporter **discards `console.log` from a passing run** — at module
+vitest 4 and 5's default reporter **discards `console.log` from a passing run** — at module
 scope, in a `describe` body and inside an `it` alike — and
 `tests/detect-pipeline.test.ts` exists to *report* a measurement: ten pieces of
 furniture, their position and width error against analytic ground truth, printed on
@@ -808,7 +809,7 @@ shape this repo keeps finding: not a broken check, an invisible one.
 instance of a class, and the class is worth naming: the dangerous failure is not a
 broken gate, it is a gate that ran, produced the right answer, and reported it to
 nobody — or into output that got skimmed. Four here, none of which failed anything.
-vitest 4 discarding the `detect-pipeline` measurement table from a passing run.
+vitest 4 and 5 discarding the `detect-pipeline` measurement table from a passing run.
 `next build` printing `ESLint: Invalid Options` on ESLint 8.57 and **exiting 0**
 having linted nothing. A `git merge-tree` simulation printing conflict stages 2 and
 3 with **no stage 1** — which is what add/add means — read as a silent revert,
@@ -939,7 +940,11 @@ the boundary honest in both directions: a module only tests import does not belo
   old `eslint: { dirs }` key would have sat there meaning nothing.
   What is load-bearing in `eslint.config.mjs` now:
   - **ESLint must stay `>= 9`.** Flat config is the only format here and
-    `eslint-config-next` 16 needs it.
+    `eslint-config-next` 16 needs it. It is on 10, where the React, jsx-a11y and
+    import plugins Next bundles run **outside their declared peer range** (they stop
+    at `^9`). The install warns and nothing fails, which is exactly the danger: a
+    plugin that breaks on a new ESLint goes quiet rather than red. So each family is
+    held by a probe it must REPORT a defect on, not by its presence in the config.
   - **`next/typescript` is extended, not just `next/core-web-vitals`.** Without it
     `@typescript-eslint/no-unused-vars` is never enabled, `eslint:recommended` is not
     in the chain, and `tsconfig.json` sets no `noUnusedLocals` — so `pnpm lint` and
@@ -1008,6 +1013,11 @@ the boundary honest in both directions: a module only tests import does not belo
   and options decided against so nobody re-proposes them. Every item says whether
   it exists in a commit anywhere, which is what separates real work from a note in
   a window that is about to close.
+- `tests/fixtures/field-rooms/` — **the photo kit for measuring the capture route.**
+  32 wall photos of four rooms at two lenses, cut from CC0 Poly Haven panoramas (no
+  one's home, so they may live here), with each room's ground truth (`rooms.json`), the
+  last recorded runs and the field-test findings. `scripts/field-rooms-run.mjs` walks a
+  set through a production build; its README says how sure each number is.
 - `docs/history/` — **point-in-time studies, not live docs.** The 2026-07 platform
   audit (`AUDIT.md` + `audit/`), the engine research (`Research.md`) and the
   remediation plan (`Plan.md`). Every phase in them is shipped or explicitly

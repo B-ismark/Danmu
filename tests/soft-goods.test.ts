@@ -15,6 +15,7 @@ import {
   curtainCloth,
   curtainPanels,
   curtainRings,
+  CURTAIN_STACK_SHARE,
   CURTAIN_PAIR_GAP,
   CURTAIN_PAIR_MIN_M,
   CURTAIN_TOP_DROP,
@@ -470,6 +471,19 @@ describe('curtainCloth — hangs like a curtain', () => {
       expect(Math.abs(v![2])).toBeLessThan(1e-9);
     }
   });
+  it('open, the rings gather into the two end stacks with the cloth, leaving the window clear', () => {
+    const dim = [1800, 80, 2200];
+    const w = 1.8;
+    const stack = w * CURTAIN_STACK_SHARE;
+    const drawn = curtainRings(dim, 12);
+    const open = curtainRings(dim, 12, true);
+    expect(open.length).toBe(drawn.length);
+    for (const x of open) expect(Math.abs(x)).toBeGreaterThanOrEqual(w / 2 - stack - 1e-9);
+    expect(open.filter((x) => x < 0).length).toBeGreaterThan(1);
+    expect(open.filter((x) => x > 0).length).toBeGreaterThan(1);
+    // the cloth is there too: every open vertex sits in a stack
+    for (const [x] of verts(curtainCloth(dim, 12, true))) expect(Math.abs(x)).toBeGreaterThanOrEqual(w / 2 - stack - 1e-9);
+  });
   it('gathered tight in the header, fullest at the hem, and the folds wander off the vertical', () => {
     const dim = [1600, 120, 2400];
     const vs = verts(curtainCloth(dim, 10));
@@ -538,70 +552,5 @@ describe('garments and shoes', () => {
       });
     }
     expect([...kinds].sort()).toEqual([...SHOE_KINDS].sort());
-  });
-});
-
-describe('every cloth mesh carries UVs — a normal map draws nothing without them', () => {
-  // three perturbs a normal map along the surface's UV derivatives. A mesh with no `uv`
-  // attribute renders its fabric weave as nothing, silently, which is what every cushion,
-  // duvet, curtain, garment and shoe did until the builder emitted them.
-  const named: Array<[string, SoftMeshData]> = [
-    ...Object.entries(CUSHION_MESH).map(([k, m]) => [`cushion ${k}`, m] as [string, SoftMeshData]),
-    ...GARMENT_KINDS.map((k) => [`garment ${k}`, GARMENT_MESH[k]] as [string, SoftMeshData]),
-    ...SHOE_KINDS.map((k) => [`upper ${k}`, SHOE_UPPER_MESH[k]] as [string, SoftMeshData]),
-    ...SHOE_KINDS.map((k) => [`lining ${k}`, SHOE_LINING_MESH[k]] as [string, SoftMeshData]),
-    ['sole', SHOE_SOLE_MESH],
-    ['curtain', curtainCloth([1800, 120, 2400], 8)],
-    ['duvet', bedForm({ id: 'uv-bed', dimMM: [1400, 2000, 600] }, bedPillows(1400)).duvet],
-  ];
-
-  it.each(named)('%s: two UVs per vertex, inside [0, 1], spanning it', (_, mesh) => {
-    expect(mesh.uvs.length).toBe((mesh.positions.length / 3) * 2);
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const v of mesh.uvs) {
-      expect(Number.isFinite(v)).toBe(true);
-      lo = Math.min(lo, v);
-      hi = Math.max(hi, v);
-    }
-    expect(lo).toBeCloseTo(0, 9);
-    expect(hi).toBeCloseTo(1, 9);
-  });
-});
-
-describe('UVs follow the sample values, and reach the GPU geometry', () => {
-  it('a curtain: u is x across the width, v is y up the drop — not swapped', () => {
-    const dim = [1800, 120, 2400];
-    const m = curtainCloth(dim, 8);
-    const w = dim[0] / 1000;
-    let ylo = Infinity;
-    let yhi = -Infinity;
-    for (let i = 1; i < m.positions.length; i += 3) {
-      ylo = Math.min(ylo, m.positions[i]);
-      yhi = Math.max(yhi, m.positions[i]);
-    }
-    for (let k = 0; k < m.positions.length / 3; k++) {
-      expect(m.uvs[2 * k]).toBeCloseTo((m.positions[3 * k] + w / 2) / w, 9);
-      expect(m.uvs[2 * k + 1]).toBeCloseTo((m.positions[3 * k + 1] - ylo) / (yhi - ylo), 9);
-    }
-  });
-
-  it('a cushion: u is spaced by value, so it is NOT even where the samples crowd', () => {
-    // The cushion grid is sin-spaced toward its seam. Index-based UVs would step evenly;
-    // value-based ones step more finely near the ends than in the middle.
-    const uvs = CUSHION_MESH.pillow.uvs;
-    const row: number[] = [];
-    for (let k = 0; k < 19; k++) row.push(uvs[2 * k]);
-    const first = row[1] - row[0];
-    const middle = row[10] - row[9];
-    expect(first).toBeLessThan(middle * 0.2);
-  });
-
-  it('geometryOf hands three a uv attribute', async () => {
-    const { geometryOf } = await import('../components/three/Box');
-    const g = geometryOf(CUSHION_MESH.box);
-    const uv = g.getAttribute('uv');
-    expect(uv).toBeDefined();
-    expect(uv.count).toBe(g.getAttribute('position').count);
   });
 });

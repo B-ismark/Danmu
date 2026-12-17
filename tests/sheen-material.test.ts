@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { GRAINED_SURFACES, needsPhysical, PHYSICAL_PROPS, PHYSICAL_SURFACES, SURFACE, type SurfaceKey } from '@/components/three/materials';
+import { needsPhysical, PHYSICAL_PROPS, PHYSICAL_SURFACES, SURFACE, type SurfaceKey } from '@/components/three/materials';
 
 // A physical-only preset spread onto `meshStandardMaterial` does not fail — three
 // drops `sheen` silently and the cloth renders as flat as before. Lamp shades and
@@ -24,8 +24,8 @@ describe('physical-only surfaces reach a physical material', () => {
     });
   }
 
-  it('the list is derived from the presets: cloth and the satin finish are on it, matte wood is not', () => {
-    expect([...PHYSICAL_SURFACES].sort()).toEqual(['fabric', 'woodSatin']);
+  it('the list is derived from the presets: cloth, velvet, boucle and the satin finish are on it, matte wood is not', () => {
+    expect([...PHYSICAL_SURFACES].sort()).toEqual(['boucle', 'fabric', 'velvet', 'woodSatin']);
     for (const k of Object.keys(SURFACE) as SurfaceKey[]) {
       expect(PHYSICAL_SURFACES.includes(k)).toBe(PHYSICAL_PROPS.some((p) => p in SURFACE[k]));
     }
@@ -37,19 +37,19 @@ describe('physical-only surfaces reach a physical material', () => {
     expect(needsPhysical(undefined)).toBe(false);
   });
 
-  it('the grained surfaces are the ones that carry the wood maps', () => {
-    expect([...GRAINED_SURFACES].sort()).toEqual(['wood', 'woodSatin']);
-  });
-
-  it('every material switch in Box.tsx asks needsPhysical, and none tests one property', () => {
+  it('no material switch tests one property in place of the derived list', () => {
+    for (const f of ['Box.tsx', 'part-finish.tsx']) {
+      const src = readFileSync(join(DIR, f), 'utf8');
+      expect(src).not.toMatch(/'(sheen|clearcoat)' in/);
+    }
     const box = readFileSync(join(DIR, 'Box.tsx'), 'utf8');
-    expect(box).not.toMatch(/'sheen' in/);
-    expect(box.match(/needsPhysical\(/g)?.length).toBe(3);
+    expect(box).toMatch(/PHYSICAL_SURFACES\.includes\(fin\.key\)/);
+    expect(box).toMatch(/needsPhysical\(surface\)/);
   });
 
   it('no hand-written <meshStandardMaterial> spreads a preset it was handed by name', () => {
     // HardParts used to: `<meshStandardMaterial {...SURFACE[surface]} />` dropped a satin
-    // top's clearcoat on every round leg and rim. SurfaceMaterial chooses instead.
+    // top's clearcoat on every round leg and rim. FinishMaterial chooses instead.
     const bad = /<meshStandardMaterial[^>]*\{\.\.\.\(?surface \? SURFACE\[surface\]/;
     const hits = files.filter((f) => bad.test(readFileSync(join(DIR, f), 'utf8')));
     expect(hits).toEqual([]);

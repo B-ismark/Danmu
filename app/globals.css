@@ -1,6 +1,9 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Tailwind is here for Preflight, its reset, and nothing else: no theme, no utilities.
+   Imported first and unlayered, which is where v3's `@tailwind base` put it, so every
+   rule below still wins by the same cascade it did before. Tailwind 3 also emitted
+   ~35 stray utilities (.hidden, .border, .transition, …) for words it found in the
+   source; the only one any element wore was .sr-only, which is defined below. */
+@import 'tailwindcss/preflight.css';
 
 /* Danmu — design tokens. "Moss Ink": warm, rounded, editorial-casual (matches
    the soft 3D models). Linen paper, an olive near-black for type, a moss green
@@ -596,6 +599,12 @@ html, body {
    wherever something actually sits on it (the phone toolbar, a sheet's body). */
 body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
 * { box-sizing: border-box; }
+/* Placeholder hint text is the house hint colour everywhere, so a field without its
+   own rule (the Settings key field) does not fall through to Preflight's: v3's was a
+   fixed #9ca3af outside the palette, ~2.5:1 on paper and the same in night mode;
+   v4's is the text colour at half strength. `.field`, `.ds-input` and `.room-filter`
+   already say this and still win on specificity. */
+::placeholder { color: var(--ink-3); opacity: 1; }
 
 /* Headings lean on the display serif by default — warm + editorial. */
 h1, h2, h3, .display {
@@ -1093,7 +1102,21 @@ a:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; bo
   font-size: var(--fs-body); color: var(--ink-3);
   animation: danmu-arrive var(--dur-slow) var(--ease-out) var(--dur-slow) both;
 }
+.veil__fail {
+  display: grid; justify-items: center; gap: 10px; max-width: min(360px, calc(100vw - 32px));
+  text-align: center; font-size: var(--fs-body); color: var(--ink);
+}
+.veil__hint { font-size: var(--fs-caption); color: var(--ink-3); }
 @keyframes danmu-arrive { from { opacity: 0; } to { opacity: 1; } }
+
+/* A room finish being prepared (`FinishStatus`). The component itself holds it back
+   `SAY_AFTER_MS`, so a finish that is ready in a frame never shows a spinner at all —
+   a flash of one reads as a glitch, not as work being done; this only fades it in. */
+.finish-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-caption); color: var(--ink-3);
+  animation: danmu-arrive var(--dur-quick) var(--ease-out) both;
+}
 
 /* ─── Loading placeholders ────────────────────────────────────────────────
    The shape of what is coming, breathing, where the empty space would otherwise
@@ -2303,6 +2326,69 @@ textarea.field { border-radius: var(--r-2); }
 }
 .help-keys__row:nth-child(even) .help-kb { background: var(--paper); }
 .help-line .help-kb { margin: 0 1px; }
+/* Hide interface (Ctrl/Cmd + backslash): the one control left over the room. Bottom centre,
+   clear of the home indicator, floating like the canvas chrome it stands in for. */
+.show-ui {
+  /* Centred by auto margins, not `translateX(-50%)`: `.ds-btn` presses with a
+     transform, and a press — or a hover over the spot — replaced the centring and
+     the pill jumped half its width to the right. */
+  position: fixed; left: 0; right: 0; margin-inline: auto; width: fit-content;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: var(--z-canvas-hint);
+  max-width: calc(100vw - 32px);
+  /* Two pills — Show interface and Add — that wrap rather than spill on a narrow phone. */
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+}
+.show-ui__btn { box-shadow: var(--shadow-float); }
+.show-ui__keys { display: inline-flex; gap: 3px; margin-left: 2px; }
+@media (hover: none) { .show-ui__keys { display: none; } }
+
+/* Eyedropper (I): the sampler card that rides the pointer — the colour under it,
+   its hex, "Click to sample" — and the crosshair over the room. Ink-dark like a
+   tooltip, because it is one. Docked bottom centre of the room's frame on touch,
+   where there is no pointer to ride. The cursor rule is !important because a
+   piece's hover (pointer) and the plan's grab cursors are inline; while picking,
+   every one of them is the wrong promise. */
+.sampler {
+  position: absolute; z-index: var(--z-popover); pointer-events: none;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px 8px 8px;
+  background: var(--ink); color: var(--on-ink);
+  border-radius: var(--r-2);
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-small);
+}
+.sampler--docked {
+  left: 0; right: 0; margin-inline: auto; width: fit-content; max-width: calc(100vw - 32px);
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  pointer-events: auto;
+}
+.sampler__well {
+  position: relative; width: 44px; height: 44px; flex-shrink: 0;
+  border-radius: var(--r-1);
+  background: color-mix(in srgb, var(--on-ink) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-ink) 18%, transparent);
+}
+.sampler__reticle {
+  position: absolute; inset: 0; margin: auto; width: 10px; height: 10px;
+  border: 2px solid var(--on-ink); border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.sampler__text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sampler__hex { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.sampler__dot {
+  width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0;
+  background: color-mix(in srgb, var(--on-ink) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-ink) 25%, transparent);
+}
+.sampler__say { display: flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--on-ink) 70%, transparent); }
+.sampler__close {
+  display: grid; place-items: center; width: 32px; height: 32px; margin-left: 2px;
+  border: 0; border-radius: var(--r-full); background: transparent; color: var(--on-ink); cursor: pointer;
+}
+[data-picking-color] canvas,
+[data-picking-color] svg,
+[data-picking-color] svg * { cursor: crosshair !important; }
 /* The sheet a phone gets for any Modal that asks for one: the whole screen, no scrim
    showing round it, the list of topics dropped so the sections simply stack. */
 @media (max-width: 599px) {
@@ -2529,6 +2615,8 @@ textarea.field { border-radius: var(--r-2); }
 .pick-side__plan { aspect-ratio: 4 / 3; background: var(--paper-2); border-radius: var(--r-2); overflow: hidden; }
 .pick-side__caption { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; font-variant-numeric: tabular-nums; }
 .pick-side__name { font-family: var(--font-display); font-size: var(--fs-title); line-height: 1.15; color: var(--ink); }
+/* The card before a shape is picked (the photo route asks rather than defaults). */
+.pick-side__ask { display: flex; flex-direction: column; gap: 6px; padding: 16px; background: var(--paper-2); border-radius: var(--r-2); }
 /* A stack in the card at every width: two 360px-wide buttons side by side do not
    fit a 320px column, and the row would wrap into an uneven pair. */
 .pick-side__actions { display: grid; margin-top: 16px; }
@@ -2564,6 +2652,14 @@ textarea.field { border-radius: var(--r-2); }
 .capture-guide { display: flex; flex-direction: column; gap: 16px; min-inline-size: 0; }
 .capture-guide__title { font-size: var(--fs-display); font-weight: 300; line-height: 1.1; letter-spacing: -0.01em; }
 .capture-guide__lede { margin: 6px 0 0; color: var(--ink-3); font-size: var(--fs-body); line-height: 1.5; }
+/* The room's shape, kept in view under the title (components/studio/ShapeCheck.tsx). */
+.shape-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 10px 0 0; color: var(--ink-2); }
+.shape-line__change { color: var(--accent-text); }
+/* The check before the scan: the plan with each photo pinned to its wall. */
+.shape-check__plan { display: block; inline-size: 100%; block-size: auto; max-block-size: 320px; background: var(--paper-2); border-radius: var(--r-2); }
+.shape-check__change { display: flex; margin-top: 12px; }
+.shape-check__failed { margin: 10px 0 0; color: var(--danger-text); }
+.shape-check__failed:empty { display: none; }
 .capture-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; counter-reset: capture-step; }
 .capture-steps > li {
   display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: start;
@@ -2645,17 +2741,6 @@ textarea.field { border-radius: var(--r-2); }
 .scan-head__text { max-inline-size: 68ch; }
 .scan-head__title { font-size: var(--fs-display); font-weight: 300; line-height: 1.1; letter-spacing: -0.01em; }
 .scan-head__lede { margin: 6px 0 0; color: var(--ink-3); font-size: var(--fs-body); line-height: 1.5; }
-.scan-download {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start;
-  padding: 14px 16px; max-inline-size: 68ch; border-radius: var(--r-3);
-}
-.scan-download__icon {
-  display: grid; place-items: center; inline-size: 36px; block-size: 36px; border-radius: var(--r-full);
-  background: var(--accent-tint); color: var(--accent-text);
-}
-.scan-download__body { display: flex; flex-direction: column; gap: 10px; min-inline-size: 0; }
-.scan-download__title { margin: 0; font-family: var(--font-sans); font-size: var(--fs-lead); font-weight: 700; }
-.scan-download__body > p { margin: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--ink-2); }
 .scan-privacy {
   display: inline-flex; align-items: flex-start; gap: 8px; align-self: flex-start;
   margin: 0; max-inline-size: 68ch; padding: 7px 14px; border-radius: var(--r-full);
@@ -2663,6 +2748,16 @@ textarea.field { border-radius: var(--r-2); }
 }
 .scan-privacy svg { flex: none; margin-block-start: 3px; }
 .scan-privacy[data-sends] { background: var(--paper-2); color: var(--ink-2); border-radius: var(--r-2); }
+/* One note for the photo when most of its pieces read the wrong size: the camera is
+   what is off, so the photo is what gets blamed (`photosInDoubt`). Icon beside the
+   words, the retake button under them, so nothing is squeezed at any pane width. */
+.scan-photo-doubt {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px 10px;
+  margin: 0 0 12px; max-inline-size: 72ch; padding: 9px 12px; border-radius: var(--r-2);
+  background: var(--warn-tint); color: var(--warn-text); font-size: var(--fs-small); line-height: 1.5;
+}
+.scan-photo-doubt > svg { margin-block-start: 3px; }
+.scan-photo-doubt > .ds-btn { grid-column: 2; justify-self: start; }
 .scan-walls { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px 0; flex-shrink: 0; }
 .scan-walls__tab {
   /* Share the row, up to a button's width: two walls at 1920 were 751px each for
@@ -2772,6 +2867,42 @@ textarea.field { border-radius: var(--r-2); }
   animation: ff-say var(--dur-loop) var(--ease-out) calc(var(--i) * var(--ff-beat)) infinite;
 }
 .ff__meta { margin: 0; }
+/* The blocking progress card (components/ui/LoadingOverlay.tsx): the step it is on as
+   a visible title, how far it has got under it, then a picture or a real bar, then one
+   quiet way out — or, when the card is asking, the question's answers. */
+.lo-scrim {
+  position: fixed; inset: 0; z-index: var(--z-overlay); display: grid; place-items: center;
+  padding: 20px; background: var(--scrim);
+}
+.lo-card {
+  inline-size: min(480px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center;
+  gap: 10px; padding: 28px 24px 20px; text-align: center; outline: none;
+  background: var(--paper); border: 1px solid var(--hairline); border-radius: var(--r-card); box-shadow: var(--shadow-lift);
+}
+.lo-card__title { margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 400; line-height: 1.2; }
+.lo-card__status { min-block-size: 0; }
+.lo-card__desc { margin: 0; color: var(--ink-2); font-size: var(--fs-small); line-height: 1.5; max-inline-size: 40ch; }
+.lo-card__bar { position: relative; inline-size: 100%; block-size: 6px; margin-block: 6px 2px; overflow: hidden; border-radius: var(--r-full); background: var(--paper-3); }
+.lo-card__bar > span {
+  position: absolute; inset: 0; transform-origin: left; border-radius: var(--r-full); background: var(--accent);
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+.lo-card__note {
+  margin: 0; inline-size: 100%; padding: 9px 11px; text-align: start; font-size: var(--fs-small); line-height: 1.5;
+  color: var(--ink-2); background: var(--paper-2); border: 1px solid var(--hairline); border-radius: var(--r-2);
+}
+.lo-card__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-block-start: 6px; }
+.lo-card__actions:empty { display: none; }
+.lo-card .ff { inline-size: 100%; }
+/* The furniture finder's card on the photos screen: asked before the scan, downloads
+   while photos go in. A row that wraps, so the buttons drop under the words on a phone. */
+.finder-prep {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; margin-block-start: 14px;
+  padding: 12px 14px; background: var(--paper-2); border: 1px solid var(--hairline); border-radius: var(--r-2);
+}
+.finder-prep__body { flex: 1 1 220px; min-inline-size: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-small); color: var(--ink); }
+.finder-prep__actions { display: flex; gap: 6px; flex: 0 0 auto; margin-inline-start: auto; }
+.finder-prep--done { background: var(--success-tint); }
 @keyframes ff-piece { 0%, 90% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes ff-draw { 0% { stroke-dashoffset: 1; } 11% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; } }
 @keyframes ff-tint { 0%, 8% { opacity: 0; } 14% { opacity: 0.5; } 30%, 100% { opacity: 0.16; } }
@@ -2903,6 +3034,11 @@ textarea.field { border-radius: var(--r-2); }
 .shape-option__name { font-size: var(--fs-lead); font-weight: 700; }
 .shape-option[data-active] .shape-option__name { color: var(--accent-text); }
 .shape-option__size { font-size: var(--fs-caption); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+/* Five shapes inside a dialog (components/studio/ShapeCheck.tsx): three across, then
+   two, on shorter drawings. After the rules above, which it narrows. */
+.shape-options--compact { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 10px; }
+.shape-options--compact .shape-option { padding-bottom: 10px; }
+.shape-options--compact .shape-option__thumb { aspect-ratio: 2 / 1; }
 /* The shape picker's room size (app/onboarding/layout-pick): optional, so it
    reads as a quiet form beside the drawing rather than a step of its own. */
 .size-entry__head {

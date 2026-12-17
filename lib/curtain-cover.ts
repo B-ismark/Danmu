@@ -38,6 +38,10 @@ const turnBetween = (a: number, b: number) => {
  *  `strict`, the rectangle it covers from every angle in the room: only close enough to
  *  the glass, and shrunk by the sight line past each of its edges across the gap behind it. */
 function coverRect(win: ScenePart, cur: ScenePart, strict = false): [number, number, number, number] | null {
+  // An OPEN curtain is gathered into a stack at each end of its rod: the window between
+  // is clear, so it neither hides the glass nor glows with the light behind it. Counted as
+  // covering nothing — the stacks' slivers are not worth the cheap glass's risk.
+  if (cur.curtainOpen) return null;
   if (turnBetween(win.rot, cur.rot) > MAX_TURN_RAD) return null;
   const [lx, lz] = worldToLocal(win.rot, cur.pos[0] - win.pos[0], cur.pos[2] - win.pos[2]);
   // in front of the window (its +Z is the room), not behind it or across the room

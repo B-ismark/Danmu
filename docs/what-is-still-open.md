@@ -160,7 +160,7 @@ and rows 15–18 are infrastructure and completeness. The eyes list is
 | 4 | **§ 12** a rider keeps the size the room was BUILT at — **BUILT on the THIRD attempt, PR #100 (2026-09-03).** | Two attempts reached a PR and came out again; the third landed after a second five-lens round found **twenty-five more**, fifteen of them code. Three lenses independently found the same top one: `SceneFile.tsx` passed four of the five transform slices, so the export half was inert and its own gate was green on a *seeded* rider — the one case that survives the omission. **§ 12's section below carries both defect tables and the three findings that changed the design**: the gate's proxy question was wrong in both directions, it cost `2N + 8` derivations per store write (14.3 ms per drag frame at 60 parts), and a clamped rider lost its relation across a save. **The drawn scene has since been measured** (+0.200 m in the graph, red on the commit before), and the probe route is in `docs/visual-check.md`; eight cases still want a person | M — the derivation is small; the RELATION is the work | free |
 | 5 | **§ B.12** ~~Room check speaks centimetres~~ → **FIXED 2026-09-03** | Decided by the user: convert through `dimUnit`. `formatLength` (`lib/units.ts`) is the one formatter; `analyzeRoom` gains a `dimUnit` option defaulting to `'cm'`, so `fit-check` and `layout-shuffle` — which read `rule`, never `detail` — keep the sentences they always produced and no solver comparison starts depending on Settings. Two things a straight `fromMM` would have got wrong: a 4 mm gap renders `0.00 m` (the decimals grow until the number is true, capped at 1 mm of resolution, derived per unit), and the mounted-clash band still rounds OUTWARD so a 7 mm band cannot collapse in metres. `cachedReport`'s key gained `dimUnit`. **The first pass was right in fourteen sentences and wrong in two**, and the way that happened is the keeper: the sweep was verified by grepping the OLD spelling (`} cm`), which found none left — and the two TV sentences never said `cm`, they said `m`, so the grep that confirmed the sweep was structurally blind to the only sites still wrong. Six of thirteen converted sites were also asserted nowhere; multiplying their arguments by 1000 passed the whole suite. `tests/report-units.test.ts` is the gate now — every finding that states a number, provoked and read in all five units, with expectations derived from `lib/layout-rules.ts` rather than from `lib/clearance.ts` — plus a sweep for an `analyzeRoom(` in `components/` or `app/` that omits `dimUnit`. `formatArea` pairs the cut-off floor area with the length beside it (ft² for imperial, m², never in²). 27/28 mutations killed | done | — |
 | 6 | **§ 38.1** the confined "Try a fix" refusal is unreachable — **ANSWERED 2026-09-03: leave it, and the measurement stays beside the branch** | A decision rather than a defect: 212 confined solves over every finding of every preset declined **zero** times. **No code change, and that was checked rather than assumed** — `RoomTools.tsx`'s decline branch already carries both the 212-solve measurement and the reason for keeping both sentences, so the recommendation was already implemented in the only place that matters. Widening the confine is the one answer that would have been a product change, and it was declined | S — mostly a judgement | done |
-| 7 | **§ B.17** ~~the placement row — dragging a piece off a surface should DROP it~~ → **RESOLVED 2026-09-03, and the premise had expired** | The recorded answer — *"dragging would work"*, keep the operations and drop the row — rested on "neither Floor-off-a-table nor Surface-back-onto-it is reachable by dragging", which stopped being true when the drag pipeline moved into `lib/drag-resolve.ts` and nobody re-derived it. Measured against `resolvePlacement`: clear of a desk → y = 0, back over it → 0.75 with `supportId` set. Put back to the user with that measurement; they chose **drop Surface only**. Wall (nearest wall + face the room, gated on `ridesWall` so no drag reaches it) and Floor (drops IN PLACE where a drag carries it sideways) stay. `supportBelow`, `snapToSurface` and the `snap-surface` glyph went with the button — and so, after a browser measurement, did the `.rail-triple` class and the container-query rule that folded it, which a two-button row no longer needs. Confirmed on screen: the row is `Wall | Floor`, and Room check reads correctly in all five units with no clipping and 0px of document overflow | done | — |
+| 7 | **§ B.17** ~~the placement row — dragging a piece off a surface should DROP it~~ → **RESOLVED 2026-09-03, and the premise had expired** | The recorded answer — *"dragging would work"*, keep the operations and drop the row — rested on "neither Floor-off-a-table nor Surface-back-onto-it is reachable by dragging", which stopped being true when the drag pipeline moved into `lib/drag-resolve.ts` and nobody re-derived it. Measured against `resolvePlacement`: clear of a desk → y = 0, back over it → 0.75 with `supportId` set. Put back to the user with that measurement; they chose **drop Surface only**. Wall (nearest wall + face the room, gated on `ridesWall` so no drag reaches it) and Floor (drops IN PLACE where a drag carries it sideways) stay. `supportBelow`, `snapToSurface` and the `snap-surface` glyph went with the button — and so, after a browser measurement, did the `.rail-triple` class and the container-query rule that folded it, which a two-button row no longer needs. Confirmed on screen: the row is `Wall | Floor`, and Room check reads correctly in all five units with no clipping and 0px of document overflow. Then on 2026-11-18 the user said the remaining row is "mostly not needed": both operations moved to the piece's right-click menu (`lib/placement-actions.ts`) and the panel no longer has the row | done | — |
 | 8 | ~~**§ H.3** every Library click drops its piece at the room centre, facing the same way~~ **ANSWERED AND BUILT** — fan out from the drop point with a legality gate (`openSpotForNewPart`, 2026-09-03), and **residue 1 answered and built 2026-09-04**: an explicit aim overrides `ceilingSpot`'s midpoint default, so the ceiling family fans out too and a dragged fan lands where it was dropped | **One residue left**, named in § H.3's section below: an unaimed click may still rest one tabletop-prone piece on another, and whether it should is a product question rather than a defect | — | **done, with one filed residue** |
 | 9 | ~~**§ H.8** two reports that need a real repro~~ — **BOTH HALVES BUILT; this row is CLOSED 2026-09-05** | The group drag was measured and pinned in `lib/` (`tests/drag-convoy.test.ts`) — the set refused 450 mm before the dragged bed ran out, because a nightstand the containment clamp corrects fails the rigidity test and vetoes the gesture. **It needed no browser**: it was filed as DOM-only and is arithmetic. The user then chose **slide to the limit**, and it is built — `ConvoyResult.leadPos`, both call sites, 11/14 mutations. **The drill-in half was ALREADY BUILT when this row still said it was untouched**, and the contradiction sat 1,500 lines below it in this file's own § H.8 section: `lib/press-selection.ts` records the press in the CAPTURE phase, so the drill-in survives the gizmo swallowing the press, and it was verified in a browser on a production build. `lib/drag-click.ts` is the second half — a click collapses the selection only on a release that never moved. Both are on `main` with tests, and `Pickable.tsx` calls the first. Re-derived 2026-09-05 by checking for the modules rather than by reading this row | done | nothing |
 | 10 | **§ B.14** a turn that puts a corner through the wall — **ANSWERED AND BUILT 2026-09-03: keep and report, both paths** | The angle is always taken; what may not happen is a turn succeeding in silence. Two findings changed the shape of it: the second document said to contradict the first **no longer exists**, and `valid` is computed on the ALREADY-CLAMPED position, so a turn that slid a piece across the floor reports success. `turnNudge` is the sentence; `spinSelection` joins `turnInPlace` and stops being the one turn gesture with no pipeline, no cascade and no report. **Narrowed 2026-09-30:** a turn that swings a piece INTO trouble it was clear of is held (`turnSwingsInto`, every turn gesture) — a chair tucked front first and then turned put its back through the desk and stayed there. Already refused where it stands, a piece still turns, so the tight corner stays turnable | S once decided | done |
@@ -860,7 +860,7 @@ the file as "four times".
   to 90). The constant's band could be narrowed only *because* the workload is now
   pinned: it describes a fixed program, which makes it a decision rather than a
   re-measurement of something that can move.
-- The factor is measured once per **test file**, not per worker process: vitest 4 defaults
+- The factor is measured once per **test file**, not per worker process: vitest 4 and 5 default
   to `pool: 'forks'` with `isolate: true`. So the figure `perf-calibration` prints is that
   file's, and the two bars each take their own.
 
@@ -10952,3 +10952,94 @@ repairs, so the path is real; none of those crossed the room's own total. Being 
 bound has a test that fails without it — said here rather than pretended otherwise. Declined: the
 second `snapYaws` cannot see a wall-fixture clash, but it turns a piece at most 12–20° and no
 sweep showed a clash appear after it.
+
+## § 58 · A curtain over a window deeper than 60 mm — CLOSED
+
+**Exists in a commit:** yes — `hangOnWall` in `lib/physics.ts`, tests in
+`tests/curtain-deep-window.test.ts` and `tests/swap-model.test.ts`.
+
+A window's sill reaches `windowReach(depth)` into the room: 120 mm for any window up to
+60 mm deep, `depth + 60 mm` beyond that. `CURTAIN_STANDOFF` clears the 120 mm sill, and
+only the seeded pair used to know about a deeper one. Now a drag, a swap and the Library's
+add hang a curtain through `hangOnWall`, which snaps once, finds the windows on that wall
+whose span (sill overhang included) the curtain overlaps, and snaps again further out if a
+sill reaches past the standard gap — measured from where each window actually stands. A
+curtain with no deep window behind it keeps the standard gap, so nothing else moved.
+
+Two paths deliberately stay on the constant, with the reason on each: a **scan** builds
+every window at the catalogue's 60 mm (`approximateDims`), which the constant clears; and
+the **Wall button** hands its target to `resolvePlacement`, the drag path, so it lands
+through `hangOnWall` anyway (a mutation removing the button's own neighbour list survived
+every test, which is how that was found — the button is also offered only to floor pieces).
+
+**The other order is closed too** (`lib/mount-resize.ts`, `tests/mount-resize.test.ts`):
+a window made deeper after its curtain was hung — typed in the Inspector or stretched in
+3D — re-hangs the curtain over it, and made shallow again brings it back in. A resize is
+allowed to move a piece the user did not touch here because the curtain's position was
+never the user's choice: `hangOnWall` derived it from this window, so it is re-derived
+from the same window. Only curtains whose hang this window's change actually moves are
+written — compared against where each WOULD hang before the change, not where it stands,
+so an old curtain off its hang on another wall is not tidied as a side effect. The
+Inspector also used to deepen a window about its centre, sinking its back 70 mm into the
+plaster; every wall piece resized there — window, curtain, TV, print, mirror, air
+conditioner, door — is set back against its wall now, where a drag of that size puts it.
+Only along the wall's normal: width still grows about the centre, so a piece stays where
+it was put along the wall. Nothing rides a mounted piece (`findSupportDetailed` never
+offers one as a support), so the re-seat carries nothing.
+
+Height follows what the piece hangs from (`heightForResize`, the same reading of the
+anchors `heightForNewCeiling` makes): a ceiling fan or ceiling light, a curtain and an air
+conditioner keep their TOP — a fan typed taller used to push through the slab, one typed
+shorter dropped away from it — a door keeps its threshold on the floor, and a TV, print or
+window keeps its centre, the height a person chose. Then the band a drag clamps to;
+`tests/scene-build.test.ts` now lists this as the fifth `MOUNT_PAD` clamper.
+
+## § 59 · One photo per wall the shape has — DECIDED AGAINST FOR NOW 2026-11-20, open to the user
+
+**Exists in a commit:** no. The shape check it was proposed beside does (`lib/room-reshape.ts`,
+`components/studio/ShapeCheck.tsx`).
+
+The proposal: an L has six walls, so ask for six photos, each lit on the plan as it is
+taken. A person whose photos run out before the walls do would notice the shape is wrong,
+and the photo count would mean something.
+
+Why it is not built: the four capture slots are not a count of walls. They are the four
+directions the lens can face from the middle of the room (`lib/capture-slots.ts`), and
+`wallFrame` measures each photo against whichever wall is straight ahead in that direction.
+A fifth or sixth photo of an L's return walls would be shot from the same spot, at an angle,
+of a wall that is not straight ahead. The geometry has no frame to measure it against, so it
+would add a picture and nothing measured. Building it means a second origin per photo (stand
+in the nook, face its wall), carried through placement, scan merging and the capture ladder.
+That is a change to the measuring model, not to the flow.
+
+What covers the same failure now: the shape is asked rather than defaulted on the photo
+route, kept in view on the photos screen, and checked with each photo pinned to its wall
+before the scan. A photo with no wall ahead in the drawn outline is named there as the
+likely sign of a wrong shape.
+
+The user decides: build the second-origin model, or leave this closed.
+
+## § 60 · TypeScript 7 — HELD 2026-11-20, waiting on typescript-eslint
+
+**Exists in a commit:** no. It was tried on a branch and reverted; the repo stays on
+TypeScript 6.0.3, the newest 6.x.
+
+What was measured, with `typescript@7.0.2` installed in place of 6.0.3:
+
+- `pnpm typecheck` passed with no errors and no code changes.
+- `pnpm build` passed, including its own TypeScript step.
+- `pnpm lint` did not start. typescript-eslint stops at load with *"typescript-eslint does
+  not support TS 7.0"*, and every `eslint-config-next/typescript` rule goes through it.
+
+Why: TypeScript 7 is the native compiler. Its package no longer exports the JavaScript
+compiler API that typescript-eslint is built on; `typescript`'s `.` entry is a version
+stub, and the API lives under `typescript/unstable/*`. typescript-eslint 8.73.0, and its
+`canary` 8.73.1-alpha.7, both declare `typescript >=4.8.4 <6.1.0`.
+
+Decided against for now: installing 7 beside 6 (6 for lint and the build, 7 for
+`tsc --noEmit`). That would mean two compilers in the gate that could disagree, for a
+faster type check and nothing a user sees.
+
+Revisit when a typescript-eslint release widens its `typescript` peer range past 7.0. Then
+re-run the same three gates. They were green except lint on 2026-11-20, so the work is
+expected to be one bump.

@@ -5,6 +5,7 @@ import { ROOM } from './parts-catalog';
 import { BLOCK_SHAPES, blocksJoin, type BlockStyle } from './block-style';
 // Type only: `made-piece` imports this module's vocabularies at run time.
 import type { MadeSpec } from './made-piece';
+import type { FabricFinish, WoodFinish } from './part-finish';
 import {
   roomFootprint,
   footprintBounds,
@@ -21,7 +22,9 @@ import {
   ridesWall,
   wallAffinity,
   wallStandoff,
+  hangOnWall,
   CURTAIN_STANDOFF,
+  curtainStandoff,
   snapToWall,
   pullToward,
   findSupportDetailed,
@@ -523,6 +526,16 @@ export type ScenePart = {
    *  The piece moves, turns, collides and resizes as ONE part; the blocks are how it
    *  is drawn. `lib/made-piece.ts` packs, lays out and explodes it. */
   made?: MadeSpec;
+  /** How its wood is finished (`lib/part-finish.ts`). Absent = natural, the grain
+   *  as the piece is drawn. Only a shape in `WOOD_SHAPES` is offered the choice. */
+  woodFinish?: WoodFinish;
+  /** What its upholstery is (`lib/part-finish.ts`). Absent = linen, the weave every
+   *  piece is drawn in. Only a shape in `FABRIC_SHAPES` is offered the choice. */
+  fabricFinish?: FabricFinish;
+  /** A curtain folded up into two tied-back stacks at the ends of its rod, the window
+   *  between them clear. Absent = drawn across the rod, which is how every curtain is
+   *  placed. `shape: 'curtain'` only; any other piece never carries it. */
+  curtainOpen?: boolean;
   /** group id — parts sharing one move together (multi-select merge). */
   groupId?: string;
 };
@@ -1755,7 +1768,11 @@ function dress(
     // In FRONT of the glass, along the window's own facing direction — `w.rot` is
     // the wall's yaw and local +Z faces into the room, so `localToWorld` is the
     // one expression that gets this right on all four walls of any footprint.
-    const [ox, oz] = localToWorld(w.rot, 0, w.dimMM[1] / 2000 + CURTAIN_STANDOFF);
+    // Measured from the WALL, the way `snapToWall` hangs a curtain, so the first drag
+    // does not jump it: the window's back and the curtain's back both sit on the
+    // wall-gap line, and the curtain's is `curtainStandoff` further out — clear of the
+    // window's sill, not merely of its frame.
+    const [ox, oz] = localToWorld(w.rot, 0, dim[1] / 2000 + curtainStandoff(w.dimMM[1] / 1000) - w.dimMM[1] / 2000);
     add('curtain', 'Curtain', 'curtain', dim, [w.pos[0] + ox, height - drop / 2 - 0.05, w.pos[2] + oz], w.rot);
   }
 
@@ -3530,7 +3547,7 @@ export function placeNewPart(
     // was nowhere near. Ceiling parts (fan, ceiling light) are wall-mounted by the
     // centred-geometry test but do not ride a wall — hence `ridesWall`.
     if (room.footprint && ridesWall(cat, shape)) {
-      const snapped = snapToWall([ax, 0, az], dimMM, room.footprint, wallStandoff(shape));
+      const snapped = hangOnWall([ax, 0, az], dimMM, room.footprint, shape, existing);
       // `supportId: null` for the whole wall-mounted family, and it is a fact rather
       // than a placeholder: a piece fixed to a wall or hung from the slab does not REST
       // on furniture, so there is no riding edge to record. `seeksSurface` is false

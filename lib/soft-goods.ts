@@ -26,17 +26,13 @@ type V3 = [number, number, number];
 
 /** A mesh as flat arrays, the form three's BufferGeometry takes and a test can sweep.
  *
- *  `uvs` is two numbers per vertex, each sheet's own sample axes run 0 → 1. They are not a
- *  measurement of anything; they exist because three perturbs a normal map along the
- *  surface's UV derivatives, so a mesh without them draws its normal map as nothing at all.
- *  Every cushion, duvet, curtain, garment and shoe was handed `SURFACE.fabric` and its weave
- *  for months and showed none of it, with nothing failing — the weave only reached the
- *  pieces drawn as boxes. */
-export type SoftMeshData = {
-  readonly positions: readonly number[];
-  readonly index: readonly number[];
-  readonly uvs: readonly number[];
-};
+ *  `uvs` lay a texture along the cloth by DISTANCE over its surface — each sheet's U and V
+ *  are the arc length walked from its first sample, in the mesh's own units — so a weave
+ *  neither stretches over a cushion's crown nor bunches at its seam. Without them a
+ *  material's maps have nowhere to land: three samples one texel for the whole mesh,
+ *  and every cushion, duvet and curtain rendered plain while carrying a fabric texture
+ *  (measured: 0.0 grey levels of detail added, against 0.6 on a box with UVs). */
+export type SoftMeshData = { readonly positions: readonly number[]; readonly index: readonly number[]; readonly uvs: readonly number[] };
 
 class Builder {
   readonly positions: number[] = [];
@@ -45,20 +41,25 @@ class Builder {
 
   /** A sheet over two sample axes: `at(a, b)` for every pair, two triangles per cell. With
    *  `a` running toward +x and `b` toward +z, the unflipped winding faces +y. */
-  grid(as: readonly number[], bs: readonly number[], at: (a: number, b: number) => V3, flip = false, aSpan?: readonly number[]): void {
+  grid(as: readonly number[], bs: readonly number[], at: (a: number, b: number) => V3, flip = false): void {
     const base = this.positions.length / 3;
-    // UVs follow the sample VALUES, not their index, so a sheet sampled densely near its
-    // seam (a cushion's `sin` spacing) does not squeeze its weave there. `aSpan` maps u over a
-    // wider run than this sheet's own, so two sheets cut from one cloth share its weave.
-    const ua = unit(aSpan ?? as);
-    const ub = unit(bs);
-    for (const b of bs) {
-      for (const a of as) {
-        this.positions.push(...at(a, b));
-        this.uvs.push(ua(a), ub(b));
+    const pts: V3[] = [];
+    for (const b of bs) for (const a of as) pts.push(at(a, b));
+    for (const p of pts) this.positions.push(...p);
+    const row = as.length;
+    // Arc length along each row (U) and down each column (V), from the sheet's first sample.
+    const dist = (p: V3, q: V3) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    const vAt = new Array<number>(pts.length).fill(0);
+    for (let j = 1; j < bs.length; j++) {
+      for (let i = 0; i < row; i++) vAt[j * row + i] = vAt[(j - 1) * row + i] + dist(pts[j * row + i], pts[(j - 1) * row + i]);
+    }
+    for (let j = 0; j < bs.length; j++) {
+      let u = 0;
+      for (let i = 0; i < row; i++) {
+        if (i > 0) u += dist(pts[j * row + i], pts[j * row + i - 1]);
+        this.uvs.push(u, vAt[j * row + i]);
       }
     }
-    const row = as.length;
     for (let j = 0; j < bs.length - 1; j++) {
       for (let i = 0; i < row - 1; i++) {
         const p = base + j * row + i;
@@ -74,14 +75,6 @@ class Builder {
   done(): SoftMeshData {
     return { positions: this.positions, index: this.index, uvs: this.uvs };
   }
-}
-
-/** Maps a sample axis onto 0 → 1 by value, first sample to 0 and last to 1 in either
- *  direction; a one-sample axis maps to 0. */
-function unit(xs: readonly number[]): (x: number) => number {
-  const lo = xs[0];
-  const span = xs[xs.length - 1] - lo;
-  return span !== 0 ? (x) => (x - lo) / span : () => 0;
 }
 
 /** `n + 1` samples from `lo` to `hi`, evenly. */
@@ -877,10 +870,10 @@ export type CurtainPanel = {
   depth: number[];
 };
 
-/** How a curtain hangs: one panel, or a pair drawn to meet in the middle once it is wide
- *  enough, each with its folds of uneven width and depth. A fold per two pleats of
- *  `moduleCount`, as before, shared between the panels. Seeded by its size, so a curtain
- *  keeps its folds while nothing about it changes. */
+/** How a drawn curtain hangs: one panel, or a pair drawn to meet in the middle once it is
+ *  wide enough, each with its folds of uneven width and depth. A fold per two pleats of
+ *  `moduleCount`, shared between the panels. Seeded by its size, so a curtain keeps its
+ *  folds while nothing about it changes. */
 export function curtainPanels(dimMM: readonly number[], pleats: number): CurtainPanel[] {
   const w = dimMM[0] / 1000;
   const pair = w >= CURTAIN_PAIR_MIN_M;
@@ -904,21 +897,80 @@ export function curtainPanels(dimMM: readonly number[], pleats: number): Curtain
   });
 }
 
-/** Where the rings sit on the rod: one at each fold's edges, where the cloth crosses the
- *  rod's line, so the cloth falls forward and back between them. */
-export function curtainRings(dimMM: readonly number[], pleats: number): number[] {
-  return curtainPanels(dimMM, pleats).flatMap((p) => p.folds);
+/** Where the rings sit on the rod. Drawn: one at each fold's edges, where the cloth
+ *  crosses the rod's line, so the cloth falls forward and back between them. Open: the
+ *  same rings bunched into the two stacks at the ends of the rod. */
+export function curtainRings(dimMM: readonly number[], pleats: number, open = false): number[] {
+  const rings = curtainPanels(dimMM, pleats).flatMap((p) => p.folds);
+  if (!open) return rings;
+  const w = dimMM[0] / 1000;
+  const sw = w * CURTAIN_STACK_SHARE;
+  const half = Math.ceil(rings.length / 2);
+  const stack = (n: number, side: -1 | 1) =>
+    Array.from({ length: n }, (_, i) => side * (w / 2 - (n > 1 ? (sw * i) / (n - 1) : 0)));
+  return [...stack(half, -1), ...stack(rings.length - half, 1)].sort((a, b) => a - b);
 }
 
-/** A curtain as cloth hanging in folds from rings on the rod, at its own `dimMM`. Each fold
- *  is its own width and depth; the folds are pinched tight in the header and fall open
- *  toward the weighted hem; each one drifts a little off the vertical on the way down; and a
- *  panel's edges hang flatter than its middle, as a hemmed edge does. Inside the curtain's
+/** A curtain as cloth hanging from rings on the rod, at its own `dimMM`. DRAWN (the
+ *  default) it hangs in folds across the rod — each fold its own width and depth, pinched
+ *  tight in the header and falling open toward the weighted hem, drifting a little off the
+ *  vertical on the way down, a panel's edges flatter than its middle. OPEN it is folded up
+ *  into two tied-back stacks, one at each end (`buildOpenCurtain`). Inside the curtain's
  *  depth on both sides of its centre plane. */
-export const curtainCloth = memoLast(buildCurtain, (dimMM: readonly number[], pleats: number) => `${dimMM.join('x')}|${pleats}`);
+export const curtainCloth = memoLast(
+  buildCurtain,
+  (dimMM: readonly number[], pleats: number, open = false) => `${dimMM.join('x')}|${pleats}|${open ? 'open' : 'drawn'}`,
+);
 
-function buildCurtain(dimMM: readonly number[], pleats: number): SoftMeshData {
+/** The share of the rod each stack of an OPEN curtain covers, at the header. The rest
+ *  of the cloth is folded into those two stacks, so the window between them is clear. */
+export const CURTAIN_STACK_SHARE = 0.2;
+
+/** How far the tie-back pinches an open curtain's stack in toward its outer edge, and
+ *  where — a share of the stack's width and of the drop from the hem. */
+const TIE_PINCH = 0.4;
+const TIE_AT = 0.42;
+
+function buildCurtain(dimMM: readonly number[], pleats: number, open = false): SoftMeshData {
+  return open ? buildOpenCurtain(dimMM, pleats) : buildDrawnCurtain(dimMM, pleats);
+}
+
+/** Open: the same cloth folded up into a stack at each end of the rod and caught by a
+ *  tie-back a little below half its drop — the hourglass a gathered curtain makes. The
+ *  folds are deeper than a drawn curtain's, because the same width of cloth now sits in a
+ *  fifth of the rod; still inside the curtain's depth, so its box is unchanged. */
+function buildOpenCurtain(dimMM: readonly number[], pleats: number): SoftMeshData {
   const w = dimMM[0] / 1000;
+  const d = dimMM[1] / 1000;
+  const h = dimMM[2] / 1000;
+  const sw = w * CURTAIN_STACK_SHARE;
+  const n = Math.max(1, Math.ceil(Math.max(1, pleats) / 2));
+  const strip = sw / n;
+  const amp = Math.max(0, Math.min(d / 2 - 0.002, strip * 0.9));
+  const ts = even(0, 1, n * 4);
+  const ys = even(-h / 2, h / 2 - 0.04, 24);
+  const b = new Builder();
+  for (const side of [-1, 1] as const) {
+    const outer = side * (w / 2);
+    b.grid(
+      ts,
+      ys,
+      (t, y) => {
+        const yn = (y + h / 2) / h;
+        // 1 at the header and the hem, 1 − TIE_PINCH at the tie-back.
+        const pinch = 1 - TIE_PINCH * Math.exp(-(((yn - TIE_AT) / 0.14) ** 2));
+        const x = outer - side * t * sw * pinch;
+        const xi = t * n * 2;
+        const vary = 0.85 + 0.15 * Math.sin(Math.floor(xi / 2) * 2.39 + side);
+        return [x, y, amp * vary * Math.sin(Math.PI * xi)];
+      },
+      side > 0,
+    );
+  }
+  return b.done();
+}
+
+function buildDrawnCurtain(dimMM: readonly number[], pleats: number): SoftMeshData {
   const d = dimMM[1] / 1000;
   const h = dimMM[2] / 1000;
   const top = h / 2 - CURTAIN_TOP_DROP;
@@ -954,7 +1006,7 @@ function buildCurtain(dimMM: readonly number[], pleats: number): SoftMeshData {
       const drift = 0.12 * (1 - yn) * Math.sin(3.1 * yn + 6.28 * softHash(seed, `dr${x0}`));
       const flat = Math.min(1, 0.15 + (0.85 * Math.min(x - x0, x1 - x)) / edge);
       return [x, y, amp * depth[i] * open * flat * Math.sin(Math.PI * (phase + drift))];
-    }, false, [-w / 2, w / 2]);
+    });
   }
   return b.done();
 }

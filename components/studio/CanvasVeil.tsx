@@ -10,43 +10,54 @@
 // device. The veil is opaque paper for both, so the wrong room is never on screen,
 // and it says which wait it is.
 //
-// A third wait, on the 3D tab only: the wood and floor textures, built in a worker
-// (`lib/textures.ts`). The room is drawn by then, but drawn flat, and taking the veil
-// down early would show every surface gain its grain a moment later — a pop that reads as
-// a glitch. They are started at mount, alongside shader compilation, so usually they
-// are done first and this wait is never seen.
+// And a third, which is not a wait: the 3D view's first frame THREW, and R3F's loop
+// does not schedule another after a throw, so the canvas would stay dark for good
+// (`lib/first-frame.ts`). The veil stays up and says so, with the one way forward the
+// app can offer — 'Smoother' (quality `low`) draws without the post-processing chain, which is where the
+// crashes this has seen lived.
 //
 // The words come in after a beat (`.veil__say`), so a load that takes a frame is a
 // frame of paper and not a flash of text.
 
-import { useSyncExternalStore } from 'react';
 import { useParams } from 'next/navigation';
-import { subscribeTextures, texturesStatus } from '@/lib/textures';
 import { useScene } from '@/lib/scene-store';
+import { useStudio } from '@/lib/store';
 import { Spinner } from '@/components/ui/primitives';
-
-/** The server has no textures to wait on, so it reports them ready. */
-const readyOnServer = () => 'ready' as const;
 
 export function CanvasVeil({
   building = false,
-  materials = false,
+  failed = false,
 }: {
   /** the 3D view has not drawn its first frame */
   building?: boolean;
-  /** also wait for the wood and floor textures (the 3D view) */
-  materials?: boolean;
+  /** its first frame threw and it will not draw again without a reload */
+  failed?: boolean;
 }) {
   const { roomId } = useParams<{ roomId: string }>();
   const hydrated = useScene((s) => s.hydratedRoomId === roomId);
-  const textures = useSyncExternalStore(subscribeTextures, texturesStatus, readyOnServer);
-  const say = !hydrated
-    ? 'Opening your room…'
-    : building
-      ? 'Building the 3D view…'
-      : materials && textures !== 'ready'
-        ? 'Finishing the wood and floors…'
-        : null;
+  const quality = useStudio((s) => s.quality);
+  if (hydrated && failed) {
+    const smooth = quality !== 'high';
+    return (
+      <div className="veil veil--over" role="alert">
+        <div className="veil__fail">
+          <span>The 3D view could not draw this room.</span>
+          <span className="veil__hint">Your room is saved. {smooth ? 'Reloading usually clears it.' : 'The Smoother view draws it more simply and usually works.'}</span>
+          <button
+            type="button"
+            className="ds-btn ds-btn--primary"
+            onClick={() => {
+              if (!smooth) useStudio.getState().setQuality('low');
+              window.location.reload();
+            }}
+          >
+            {smooth ? 'Reload' : 'Switch to Smoother and reload'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const say = !hydrated ? 'Opening your room…' : building ? 'Building the 3D view…' : null;
   if (say === null) return null;
   return (
     <div className="veil veil--over" role="status">
