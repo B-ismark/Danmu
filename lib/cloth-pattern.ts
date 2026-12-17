@@ -9,7 +9,7 @@
 import { softHash } from './soft-goods';
 import type { GarmentKind } from './soft-goods';
 
-export const CLOTH_PATTERNS = ['plain', 'stripe', 'gingham', 'twill'] as const;
+export const CLOTH_PATTERNS = ['plain', 'stripe', 'pinstripe', 'gingham', 'twill', 'herringbone'] as const;
 export type ClothPattern = (typeof CLOTH_PATTERNS)[number];
 
 export const RUG_PATTERNS = ['border', 'lattice', 'bands'] as const;
@@ -17,6 +17,15 @@ export type RugPattern = (typeof RUG_PATTERNS)[number];
 
 /** The darkest a pattern's lines go, as a share of the cloth's own colour. */
 export const PATTERN_DEPTH = 0.62;
+
+/** The darkest a GARMENT's pattern goes. Shirting is woven from two yarns close in tone —
+ *  a blue stripe on a white ground, never a black one — so a rail of clothes reads as
+ *  cloth, not as a barcode; at `PATTERN_DEPTH` every striped shirt was a set of dark rules. */
+export const CLOTH_DEPTH = 0.8;
+
+/** How far the yarn's own unevenness moves a cloth's tone: the heather and slubs every
+ *  real weave has, which is what keeps a plain shirt from reading as a painted panel. */
+export const HEATHER_DEPTH = 0.08;
 
 const frac = (v: number) => v - Math.floor(v);
 /** 1 inside a band `duty` wide of each period, 0 outside it, ramped over `soft` across
@@ -27,23 +36,70 @@ export function band(t: number, duty: number, soft = 0.04): number {
   return Math.min(1, Math.max(0, 0.5 - out / soft));
 }
 
-/** One texel of a cloth pattern at `u, v` in [0, 1): 1 is the cloth's own colour. */
+/** A stable hash of a lattice cell to [0, 1). */
+function cell(i: number, j: number, salt: number): number {
+  let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(salt, 2246822519);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Smooth value noise on a `nu × nv` lattice that wraps, so it tiles with the pattern. */
+function wrapNoise(u: number, v: number, nu: number, nv: number, salt: number): number {
+  const x = frac(u) * nu;
+  const y = frac(v) * nv;
+  const i0 = Math.floor(x);
+  const j0 = Math.floor(y);
+  const fx = x - i0;
+  const fy = y - j0;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const i1 = (i0 + 1) % nu;
+  const j1 = (j0 + 1) % nv;
+  const a = cell(i0, j0, salt) + (cell(i1, j0, salt) - cell(i0, j0, salt)) * sx;
+  const b = cell(i0, j1, salt) + (cell(i1, j1, salt) - cell(i0, j1, salt)) * sx;
+  return a + (b - a) * sy;
+}
+
+/** The yarn's unevenness at `u, v`, 0..1: a soft mottle, plus slubs — thicker runs of yarn
+ *  that streak along the weft (`u`), as linen's and chambray's do. */
+export function heather(u: number, v: number): number {
+  const mottle = 0.6 * wrapNoise(u, v, 8, 8, 1) + 0.4 * wrapNoise(u, v, 24, 24, 2);
+  const slub = wrapNoise(u, v, 3, 40, 3);
+  // Both terms are 0..1 and the weights sum to 1, so it never needs clamping: a clamp
+  // would flatten the brightest slubs into patches of full depth.
+  return 0.6 * mottle + 0.4 * slub ** 1.5;
+}
+
+/** One texel of a cloth pattern at `u, v` in [0, 1): 1 is the cloth's own colour. Every
+ *  pattern carries the heather; the woven figure darkens on top of it. */
 export function clothAt(kind: ClothPattern, u: number, v: number): number {
+  const yarn = 1 - HEATHER_DEPTH * heather(u, v);
+  const dark = 1 - CLOTH_DEPTH;
   switch (kind) {
     case 'plain':
-      return 1;
+      return yarn;
     case 'stripe':
-      // four stripes a tile, a narrow pin beside each
-      return 1 - (1 - PATTERN_DEPTH) * Math.max(band(u * 4, 0.28), 0.6 * band(u * 4 + 0.5, 0.06));
+      // two stripes a tile, a hairline beside each: a bengal stripe
+      return yarn * (1 - dark * Math.max(band(u * 2, 0.22, 0.03), 0.55 * band(u * 2 + 0.36, 0.035, 0.02)));
+    case 'pinstripe':
+      // a fine line every quarter tile, on a ground the colour of the cloth
+      return yarn * (1 - dark * 0.8 * band(u * 4, 0.05, 0.03));
     case 'gingham': {
-      // two crossing sets of bands: where one crosses the other is darker still
-      const a = band(u * 4, 0.5, 0.02);
-      const b = band(v * 4, 0.5, 0.02);
-      return 1 - (1 - PATTERN_DEPTH) * (0.5 * a + 0.5 * b);
+      // two crossing sets of bands, half-tone where one runs, full where they cross
+      const a = band(u * 3, 0.5, 0.03);
+      const b = band(v * 3, 0.5, 0.03);
+      return yarn * (1 - dark * (0.5 * a + 0.5 * b));
     }
     case 'twill':
-      // fine diagonal ribs, as denim's are
-      return 1 - 0.14 * band(u * 16 + v * 16, 0.45, 0.2);
+      // a faint diagonal, more felt than seen: denim and chino read as heather at a pace
+      return yarn * (1 - 0.06 * band(u * 8 + v * 8, 0.45, 0.25));
+    case 'herringbone': {
+      // the twill reversing every eighth of a tile: the chevron of a wool coat
+      const col = Math.floor(frac(u) * 8);
+      const dir = col % 2 === 0 ? 1 : -1;
+      return yarn * (1 - 0.1 * band(u * 8 + dir * v * 12, 0.45, 0.2));
+    }
   }
 }
 
@@ -91,12 +147,15 @@ export function patternBytes(at: (u: number, v: number) => number, size: number)
 }
 
 /** Which pattern a garment on a rail is woven in, seeded per garment. Trousers are always
- *  twill; most shirts and dresses are plain, some striped, some gingham; a coat is plain. */
+ *  twill; a coat is plain wool or herringbone; dresses are mostly plain, some striped,
+ *  some gingham; shirts split between plain, stripe, pinstripe and gingham, as a
+ *  wardrobe's do. */
 export function garmentPattern(seed: string, kind: GarmentKind): ClothPattern {
-  if (kind === 'trousers') return 'twill';
-  if (kind === 'coat') return 'plain';
   const r = softHash(seed, 'pattern');
-  return r < 0.55 ? 'plain' : r < 0.8 ? 'stripe' : 'gingham';
+  if (kind === 'trousers') return 'twill';
+  if (kind === 'coat') return r < 0.6 ? 'plain' : 'herringbone';
+  if (kind === 'dress') return r < 0.6 ? 'plain' : r < 0.8 ? 'stripe' : 'gingham';
+  return r < 0.4 ? 'plain' : r < 0.6 ? 'stripe' : r < 0.8 ? 'pinstripe' : 'gingham';
 }
 
 /** A rug's pattern, seeded per rug. */

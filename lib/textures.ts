@@ -853,9 +853,10 @@ export const paintedWoodMaps = memo(() => paintedWoodFields());
 // above, and like them a multiply that leaves a recolour intact. The bytes are LINEAR
 // shares of the colour, so the texture says `NoColorSpace` and the GPU reads them as
 // written: `PATTERN_DEPTH` 0.62 is 62% of the chosen colour, not an sRGB code that decodes
-// darker. Small enough to build inline — a 64-texel tile for cloth, 256 for a whole rug.
+// darker. Small enough to build inline — a 128-texel tile for cloth (a shirt's hairline stripe
+// is a texel or two wide at that), 256 for a whole rug.
 
-const CLOTH_TILE = 64;
+const CLOTH_TILE = 128;
 const RUG_TILE = 256;
 
 function patternTexture(bytes: Uint8Array, size: number): DataTexture {
@@ -873,10 +874,19 @@ function patternTexture(bytes: Uint8Array, size: number): DataTexture {
  *  length in metres (`lib/soft-goods.ts`), so a stripe is the same width on a shirt as on
  *  a coat. Equal on both axes, so a check stays square. */
 export const CLOTH_REPEAT: Readonly<Record<ClothPattern, readonly [number, number]>> = {
-  plain: [1, 1],
-  stripe: [7, 7],
+  // ~17 cm: the heather's mottle comes out a couple of centimetres across, its slubs a few
+  // millimetres — a weave, not a stain
+  plain: [6, 6],
+  // ~5.5 cm between bengal stripes, ~1.2 cm wide
+  stripe: [9, 9],
+  // a fine line every ~4 cm, as a suit or an office shirt's is
+  pinstripe: [6, 6],
+  // ~4.8 cm checks: larger than a shirt's real gingham, which at a pace's distance blurs
+  // to a flat mid-tone, and no bigger than a picnic check
   gingham: [7, 7],
-  twill: [14, 14],
+  twill: [10, 10],
+  // chevrons ~1.6 cm across
+  herringbone: [8, 8],
 };
 const clothCache: Partial<Record<ClothPattern, DataTexture>> = {};
 const rugCache = new Map<string, DataTexture>();

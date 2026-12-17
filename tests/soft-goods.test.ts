@@ -136,7 +136,7 @@ function signedVolume(mesh: SoftMeshData): number {
 describe('unit meshes stay inside the box an instance is scaled to', () => {
   const UNITS: Array<[string, SoftMeshData]> = [
     ...Object.entries(CUSHION_MESH).map(([k, m]) => [`cushion ${k}`, m] as [string, SoftMeshData]),
-    ...GARMENT_KINDS.map((k) => [`garment ${k}`, GARMENT_MESH[k]] as [string, SoftMeshData]),
+    ...GARMENT_KINDS.flatMap((k) => GARMENT_MESH[k].map((m, v) => [`garment ${k} drape ${v}`, m] as [string, SoftMeshData])),
     ...SHOE_KINDS.map((k) => [`shoe upper ${k}`, SHOE_UPPER_MESH[k]] as [string, SoftMeshData]),
     ...SHOE_KINDS.map((k) => [`shoe lining ${k}`, SHOE_LINING_MESH[k]] as [string, SoftMeshData]),
     ['shoe sole', SHOE_SOLE_MESH],
@@ -171,8 +171,10 @@ describe('unit meshes stay inside the box an instance is scaled to', () => {
       expect(bounds(SHOE_UPPER_MESH[k]).hi[1]).toBeCloseTo(0.5, 9);
     }
     for (const k of GARMENT_KINDS) {
-      expect(bounds(GARMENT_MESH[k]).hi[1]).toBeCloseTo(0.5, 9);
-      expect(bounds(GARMENT_MESH[k]).lo[1]).toBeCloseTo(-0.5, 9);
+      for (const mesh of GARMENT_MESH[k]) {
+        expect(bounds(mesh).hi[1]).toBeCloseTo(0.5, 9);
+        expect(bounds(mesh).lo[1]).toBeCloseTo(-0.5, 9);
+      }
     }
   });
 

@@ -215,7 +215,7 @@ describe('materials carry the whole set', () => {
 describe('cloth has somewhere for a texture to land', () => {
   const meshes: Array<[string, SoftMeshData]> = [
     ...Object.entries(CUSHION_MESH).map(([k, m]) => [`cushion ${k}`, m] as [string, SoftMeshData]),
-    ...Object.entries(GARMENT_MESH).map(([k, m]) => [`garment ${k}`, m] as [string, SoftMeshData]),
+    ...Object.entries(GARMENT_MESH).flatMap(([k, ms]) => ms.map((m, v) => [`garment ${k} drape ${v}`, m] as [string, SoftMeshData])),
     ...Object.entries(SHOE_UPPER_MESH).map(([k, m]) => [`shoe upper ${k}`, m] as [string, SoftMeshData]),
     ...Object.entries(SHOE_LINING_MESH).map(([k, m]) => [`shoe lining ${k}`, m] as [string, SoftMeshData]),
     ['shoe sole', SHOE_SOLE_MESH],

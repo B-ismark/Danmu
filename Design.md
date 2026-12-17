@@ -2687,9 +2687,13 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   hand-written materials to that. Lamp shades glow with the bulb inside them
   (`shadeGlow` in `lib/light-units.ts`).
 - **Woven patterns** on soft goods (`lib/cloth-pattern.ts`, `clothMap` / `rugMap` in
-  `lib/textures.ts`) ride on the finishes system's textures: a garment's stripe, gingham or
-  twill is a grey modulation over its colour, tiled per METRE because soft-goods lays its UVs
-  by arc length, so a stripe is the same width on a shirt as on a coat; a rug's border,
+  `lib/textures.ts`) ride on the finishes system's textures: a garment's weave — plain,
+  bengal stripe, pinstripe, gingham, twill or herringbone — is a grey modulation over its
+  colour, tiled per METRE because soft-goods lays its UVs by arc length, so a stripe is the
+  same width on a shirt as on a coat. Every weave carries the yarn's own `heather` (a soft
+  mottle and slubs along the weft, `HEATHER_DEPTH`), so even a plain shirt is not a flat
+  panel, and a garment's figure goes no darker than `CLOTH_DEPTH` (0.8): shirting is two
+  yarns close in tone, and the rug's 0.62 drew every striped shirt as a barcode. A rug's border,
   lattice or kilim bands are drawn on its own 0–1 top, sized to the rug's aspect so the
   border is as wide along the sides as across the ends.
 - **Physical-only presets** (`sheen`, `clearcoat`, …) are listed by `PHYSICAL_SURFACES`,
@@ -2701,6 +2705,22 @@ blocks opens as a box clamped to a box's limits. It does not carry the shelf (§
   uneven width and depth with a ring where each crosses the rod's line; open (main's
   `curtainOpen`), the cloth and its rings are gathered into a tied-back stack at each end.
   An open curtain covers no window, for the glass and the glow below alike.
+- **Garments** hang with volume: 40–95 mm front to back (`clothesRail`), a body lens with
+  sleeves as tubes standing proud beside it (`garmentLens`, `sleeveTube`), a soft valley
+  where a sleeve meets the body (`SLEEVE_CREASE`), and folds that are shallow at the
+  shoulders and open toward the hem, built from three seeded ridges at uneven spacing
+  (`garmentFold`). Each kind is built in `DRAPE_VARIANTS` drapes, picked per garment by
+  seed, so neighbours on a rail never repeat the same ridges; the rail groups its garments
+  by kind, weave and drape in one pass, one instanced batch per group present.
+- **Mirrors** reflect the room on High (`components/three/MirrorGlass.tsx`): a pane laid
+  `PANE_LIFT_M` in front of the glass (`lib/mirror.ts`, read off the same form that draws
+  the glass) using three's `Reflector`, which renders the mirrored view only for a mirror
+  three is about to draw — out of view it is culled, seen from behind it returns early —
+  and frees its target on unmount. Not drei's `MeshReflectorMaterial`: that renders every
+  frame regardless of visibility and never disposes its targets. An oval's pane is the
+  circle inscribed in the glass disc's 28-gon (`DISC_SEGMENTS`). On Fast the tinted glass
+  is the mirror. The reflection shows the room as the scene holds it, so a wall the
+  dollhouse view has cut away reads as missing in a mirror facing it.
 - **Glass** (`components/three/GlassMaterial.tsx`) is real transmission on High — the room
   refracted through the pane, its tint an ABSORPTION (`attenuationColor`), never `color`,
   which would tint the whole garden — and the old translucent sheet on Fast. Transmission

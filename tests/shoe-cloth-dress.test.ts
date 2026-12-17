@@ -7,6 +7,15 @@ import {
   shoePose,
   shoeTrim,
   sleeveCrease,
+  sleeveTube,
+  garmentLens,
+  garmentFold,
+  garmentFolds,
+  garmentDrape,
+  DRAPE_VARIANTS,
+  GARMENT_KINDS,
+  SLEEVE_CREASE,
+  SLEEVE_TUBE_MAX,
   SHOE_NUDGE_MAX,
   SHOE_SPLAY_MAX,
   SLEEVES,
@@ -17,6 +26,9 @@ import {
   band,
   clothAt,
   CLOTH_PATTERNS,
+  CLOTH_DEPTH,
+  HEATHER_DEPTH,
+  heather,
   garmentPattern,
   PATTERN_DEPTH,
   patternBytes,
@@ -163,8 +175,10 @@ describe('sleeveCrease — a sleeve reads as a sleeve', () => {
     for (const kind of ['shirt', 'coat'] as const) {
       const sl = SLEEVES[kind]!;
       const mid = (sl.from + sl.to) / 2;
-      expect(sleeveCrease(kind, sl.seam, mid)).toBeCloseTo(0.6, 6);
-      expect(sleeveCrease(kind, -sl.seam, mid)).toBeCloseTo(0.6, 6);
+      expect(sleeveCrease(kind, sl.seam, mid)).toBeCloseTo(SLEEVE_CREASE, 6);
+      expect(sleeveCrease(kind, -sl.seam, mid)).toBeCloseTo(SLEEVE_CREASE, 6);
+      // a soft valley, not a cut: never as deep as half the cloth
+      expect(SLEEVE_CREASE).toBeLessThan(0.4);
       // the centre of the body, and the far edge, are untouched
       expect(sleeveCrease(kind, 0, mid)).toBeLessThan(1e-6);
       expect(sleeveCrease(kind, sl.seam - 0.2, mid)).toBeLessThan(0.01);
@@ -175,6 +189,86 @@ describe('sleeveCrease — a sleeve reads as a sleeve', () => {
     for (const kind of ['dress', 'trousers'] as const) {
       for (let s = -1; s <= 1; s += 0.1) expect(sleeveCrease(kind, s, 0.3)).toBe(0);
     }
+  });
+
+  it('a sleeve is a tube beside the body: full between the seam and the edge, nothing elsewhere', () => {
+    for (const kind of ['shirt', 'coat'] as const) {
+      const sl = SLEEVES[kind]!;
+      const mid = (sl.from + sl.to) / 2;
+      const centre = (sl.seam + 1) / 2;
+      expect(sleeveTube(kind, centre, mid)).toBeCloseTo(SLEEVE_TUBE_MAX, 9);
+      expect(sleeveTube(kind, -centre, mid)).toBeCloseTo(SLEEVE_TUBE_MAX, 9);
+      // standing proud of the body lens where the body has thinned toward its edge
+      expect(sleeveTube(kind, 0.95, mid)).toBeGreaterThan(Math.sqrt(1 - 0.95 ** 2));
+      expect(sleeveTube(kind, 0, mid)).toBe(0);
+      expect(sleeveTube(kind, centre, sl.to + 0.01)).toBe(0);
+      expect(sleeveTube(kind, centre, sl.from - 0.01)).toBe(0);
+      for (let s = -1; s <= 1; s += 0.05) expect(sleeveTube(kind, s, mid)).toBeLessThanOrEqual(SLEEVE_TUBE_MAX + 1e-12);
+    }
+    for (let s = -1; s <= 1; s += 0.1) expect(sleeveTube('dress', s, 0.3)).toBe(0);
+  });
+});
+
+describe('drape — folds a hanging garment falls into', () => {
+  it('stay inside the share of the thickness the lens leaves them', () => {
+    for (const kind of GARMENT_KINDS) {
+      for (let v = 0; v < DRAPE_VARIANTS; v++) {
+        let hi = 0;
+        for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) hi = Math.max(hi, Math.abs(garmentFold(kind, v, -1 + i / 20, j / 40)));
+        // the bound `buildGarment` relies on to stay inside the box
+        const amp = { shirt: 0.3, trousers: 0.24, dress: 0.38, coat: 0.22 }[kind];
+        expect(hi).toBeLessThanOrEqual(0.5 * amp + 1e-12);
+        // and deep enough to see: at least a third of what is allowed
+        expect(hi).toBeGreaterThan(0.5 * amp / 3);
+      }
+    }
+  });
+
+  it('the lens and the folds together never pass the half-thickness of the box', () => {
+    for (const kind of GARMENT_KINDS) {
+      const amp = { shirt: 0.3, trousers: 0.24, dress: 0.38, coat: 0.22 }[kind];
+      let hi = 0;
+      for (let i = 0; i <= 200; i++) for (let j = 0; j <= 50; j++) hi = Math.max(hi, garmentLens(kind, -1 + i / 100, j / 50));
+      expect(hi).toBeLessThanOrEqual(0.5 * (1 - amp) + 1e-12);
+      // and the body is full: the lens reaches its bound across the middle of the drop
+      expect(garmentLens(kind, 0, 0.8)).toBeGreaterThan(0.5 * (1 - amp) * 0.9);
+    }
+  });
+
+  it('are shallow at the shoulders, where the hanger holds the cloth, and deepest toward the hem', () => {
+    for (const kind of GARMENT_KINDS) {
+      for (let v = 0; v < DRAPE_VARIANTS; v++) {
+        const at = (t: number) => {
+          let m = 0;
+          for (let i = 0; i <= 80; i++) m = Math.max(m, Math.abs(garmentFold(kind, v, -1 + i / 40, t)));
+          return m;
+        };
+        expect(at(0)).toBeLessThan(0.5 * at(0.95));
+      }
+    }
+  });
+
+  it('are irregular: no two drapes of a kind alike, and not one sine at one spacing', () => {
+    for (const kind of GARMENT_KINDS) {
+      const folds = Array.from({ length: DRAPE_VARIANTS }, (_, v) => garmentFolds(kind, v));
+      for (let a = 0; a < DRAPE_VARIANTS; a++) {
+        expect(folds[a].length).toBeGreaterThanOrEqual(2);
+        const fs = folds[a].map((f) => f.f);
+        // the components are at different spacings, so the ridges are uneven
+        expect(new Set(fs.map((f) => f.toFixed(3))).size).toBe(fs.length);
+        // a broad swing, the main folds, and a finer ripple than either
+        expect(folds[a][2].f).toBeGreaterThan(folds[a][0].f * 1.4);
+        expect(folds[a][1].f).toBeLessThan(folds[a][0].f);
+        for (let b = a + 1; b < DRAPE_VARIANTS; b++) expect(folds[a][0].phase).not.toBeCloseTo(folds[b][0].phase, 3);
+      }
+    }
+  });
+
+  it('every drape turns up on a long rail, and a garment keeps its drape', () => {
+    const count = new Array(DRAPE_VARIANTS).fill(0);
+    for (let i = 0; i < 300; i++) count[garmentDrape(`r:${i}`)]++;
+    for (const c of count) expect(c / 300).toBeGreaterThan(0.2);
+    expect(garmentDrape('same')).toBe(garmentDrape('same'));
   });
 });
 
@@ -194,27 +288,77 @@ describe('cloth patterns — woven, tiling, a modulation of the cloth\'s own col
     expect(inside / 1000).toBeCloseTo(0.3, 2);
   });
 
-  it('plain is the cloth as it is; the others never lighten it, and never go past their depth', () => {
-    for (let i = 0; i < 64; i++) for (let j = 0; j < 64; j++) expect(clothAt('plain', i / 64, j / 64)).toBe(1);
+  it('plain is the cloth with its yarn\'s heather; the others never lighten it, nor pass their depth', () => {
+    let lo = 1;
+    let hi = 0;
+    for (let i = 0; i < 64; i++) {
+      for (let j = 0; j < 64; j++) {
+        const g = clothAt('plain', i / 64, j / 64);
+        expect(g).toBeCloseTo(1 - HEATHER_DEPTH * heather(i / 64, j / 64), 12);
+        lo = Math.min(lo, g);
+        hi = Math.max(hi, g);
+      }
+    }
+    // a visible unevenness, never a stain
+    expect(hi - lo).toBeGreaterThan(HEATHER_DEPTH * 0.4);
+    expect(lo).toBeGreaterThanOrEqual(1 - HEATHER_DEPTH - 1e-12);
+    const floor = (1 - HEATHER_DEPTH) * CLOTH_DEPTH;
     for (const kind of CLOTH_PATTERNS) {
-      let lo = 1;
-      for (let i = 0; i < 64; i++) {
-        for (let j = 0; j < 64; j++) {
-          const g = clothAt(kind, i / 64, j / 64);
+      let low = 1;
+      for (let i = 0; i < 128; i++) {
+        for (let j = 0; j < 128; j++) {
+          const g = clothAt(kind, i / 128, j / 128);
           expect(g).toBeLessThanOrEqual(1);
-          expect(g).toBeGreaterThanOrEqual(PATTERN_DEPTH - 1e-9);
-          lo = Math.min(lo, g);
+          expect(g).toBeGreaterThanOrEqual(floor - 1e-9);
+          // the figure only ever darkens the heathered cloth
+          expect(g).toBeLessThanOrEqual(clothAt('plain', i / 128, j / 128) + 1e-12);
+          low = Math.min(low, g / clothAt('plain', i / 128, j / 128));
         }
       }
-      if (kind === 'stripe' || kind === 'gingham') expect(lo).toBeCloseTo(PATTERN_DEPTH, 2);
-      if (kind === 'twill') expect(lo).toBeGreaterThan(0.8);
+      // shirting contrast: the stripe and the check reach the garment depth, no further
+      if (kind === 'stripe' || kind === 'gingham') expect(low).toBeCloseTo(CLOTH_DEPTH, 2);
+      if (kind === 'pinstripe') expect(low).toBeGreaterThan(CLOTH_DEPTH);
+      // twill and herringbone are felt rather than seen
+      if (kind === 'twill' || kind === 'herringbone') expect(low).toBeGreaterThan(0.88);
+      expect(CLOTH_DEPTH).toBeGreaterThan(PATTERN_DEPTH);
     }
   });
 
+  it('the heather never clips: no patch of the cloth sits flat at full depth', () => {
+    let hi = 0;
+    let lo = 1;
+    for (let i = 0; i < 256; i++) {
+      for (let j = 0; j < 256; j++) {
+        const h = heather((i + 0.5) / 256, (j + 0.5) / 256);
+        hi = Math.max(hi, h);
+        lo = Math.min(lo, h);
+      }
+    }
+    expect(hi).toBeLessThan(0.97);
+    expect(lo).toBeGreaterThanOrEqual(0);
+    // and it spans enough of its range to read as yarn rather than as a flat tint
+    expect(hi - lo).toBeGreaterThan(0.4);
+  });
+
+  it('herringbone reverses its diagonal between columns', () => {
+    // along a column the rib climbs one way, in the next the other: the ratio to plain at
+    // two points a rib apart on the diagonal matches in one column and not in the next
+    const r = (u: number, v: number) => clothAt('herringbone', u, v) / clothAt('plain', u, v);
+    const col0 = [r(0.03, 0.01), r(0.03 - 1 / 96, 0.01 + 1 / 96 * 8 / 12)];
+    expect(col0[0]).toBeCloseTo(col0[1], 6);
+    const col1 = [r(0.155, 0.01), r(0.155 + 1 / 96, 0.01 + 1 / 96 * 8 / 12)];
+    expect(col1[0]).toBeCloseTo(col1[1], 6);
+  });
+
   it('stripes run one way, gingham crosses, and the crossing is the darkest', () => {
-    for (let j = 0; j < 16; j++) expect(clothAt('stripe', 0.1, j / 16)).toBeCloseTo(clothAt('stripe', 0.1, 0), 12);
-    expect(clothAt('gingham', 0.05, 0.05)).toBeLessThan(clothAt('gingham', 0.05, 0.18));
-    expect(clothAt('gingham', 0.05, 0.18)).toBeLessThan(clothAt('gingham', 0.18, 0.18));
+    // the figure, as a share of the heathered plain cloth under it
+    const fig = (kind: (typeof CLOTH_PATTERNS)[number], u: number, v: number) => clothAt(kind, u, v) / clothAt('plain', u, v);
+    for (const kind of ['stripe', 'pinstripe'] as const) {
+      for (let j = 0; j < 16; j++) expect(fig(kind, 0.1, j / 16)).toBeCloseTo(fig(kind, 0.1, 0), 12);
+      for (let j = 0; j < 16; j++) expect(fig(kind, 0.01, j / 16)).toBeCloseTo(fig(kind, 0.01, 0), 12);
+    }
+    expect(fig('gingham', 0.05, 0.05)).toBeLessThan(fig('gingham', 0.05, 0.25));
+    expect(fig('gingham', 0.05, 0.25)).toBeLessThan(fig('gingham', 0.25, 0.25));
   });
 
   it('every pattern tiles without a seam', () => {
@@ -246,20 +390,28 @@ describe('cloth patterns — woven, tiling, a modulation of the cloth\'s own col
     expect(patternBytes(() => -1, 1)[0]).toBe(0);
   });
 
-  it('a garment\'s weave: trousers twill, a coat plain, shirts and dresses mostly plain with some stripes and gingham', () => {
-    const count = { plain: 0, stripe: 0, gingham: 0, twill: 0 };
+  it('a garment\'s weave: trousers twill, coats plain or herringbone, shirts and dresses varied', () => {
+    const zero = () => Object.fromEntries(CLOTH_PATTERNS.map((p) => [p, 0])) as Record<(typeof CLOTH_PATTERNS)[number], number>;
+    const shirt = zero();
+    const dress = zero();
+    const coat = zero();
     for (let i = 0; i < 400; i++) {
       expect(garmentPattern(`r:${i}`, 'trousers')).toBe('twill');
-      expect(garmentPattern(`r:${i}`, 'coat')).toBe('plain');
-      count[garmentPattern(`r:${i}`, i % 2 ? 'shirt' : 'dress')]++;
+      coat[garmentPattern(`r:${i}`, 'coat')]++;
+      shirt[garmentPattern(`r:${i}`, 'shirt')]++;
+      dress[garmentPattern(`r:${i}`, 'dress')]++;
     }
-    expect(count.twill).toBe(0);
-    expect(count.plain / 400).toBeGreaterThan(0.45);
-    expect(count.plain / 400).toBeLessThan(0.65);
-    expect(count.stripe / 400).toBeGreaterThan(0.17);
-    expect(count.stripe / 400).toBeLessThan(0.33);
-    expect(count.gingham / 400).toBeGreaterThan(0.12);
-    expect(count.gingham / 400).toBeLessThan(0.28);
+    expect(coat.plain + coat.herringbone).toBe(400);
+    expect(coat.herringbone / 400).toBeGreaterThan(0.3);
+    expect(coat.herringbone / 400).toBeLessThan(0.5);
+    for (const p of ['plain', 'stripe', 'pinstripe', 'gingham'] as const) {
+      expect(shirt[p] / 400).toBeGreaterThan(p === 'plain' ? 0.3 : 0.13);
+      expect(shirt[p] / 400).toBeLessThan(p === 'plain' ? 0.5 : 0.28);
+    }
+    expect(shirt.twill + shirt.herringbone).toBe(0);
+    expect(dress.plain / 400).toBeGreaterThan(0.5);
+    expect(dress.plain / 400).toBeLessThan(0.7);
+    expect(dress.stripe + dress.gingham + dress.plain).toBe(400);
     expect(garmentPattern('same', 'shirt')).toBe(garmentPattern('same', 'shirt'));
   });
 });

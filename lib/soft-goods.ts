@@ -608,12 +608,14 @@ const GARMENT_OUTLINE: Readonly<Record<GarmentKind, ReadonlyArray<readonly [numb
   dress: [[0, 0.17], [0.1, 0.3], [0.32, 0.25], [1, 0.5]],
   coat: [[0, 0.14], [0.1, 0.5], [0.62, 0.5], [0.7, 0.46], [1, 0.47]],
 };
-/** How many folds run down each kind, and how deep they are as a share of its thickness. */
+/** How many folds run down each kind, and how deep they are as a share of its thickness.
+ *  `n` is the typical count across the width; each drape variant draws its own folds
+ *  around it, so no two garments on a rail repeat the same ridges. */
 const GARMENT_FOLDS: Readonly<Record<GarmentKind, { n: number; amp: number }>> = {
-  shirt: { n: 3, amp: 0.16 },
-  trousers: { n: 2, amp: 0.12 },
-  dress: { n: 5, amp: 0.2 },
-  coat: { n: 3, amp: 0.12 },
+  shirt: { n: 3, amp: 0.3 },
+  trousers: { n: 2, amp: 0.24 },
+  dress: { n: 5, amp: 0.38 },
+  coat: { n: 3, amp: 0.22 },
 };
 
 export function garmentHalfWidth(kind: GarmentKind, t: number): number {
@@ -627,30 +629,107 @@ export const SLEEVES: Partial<Record<GarmentKind, { from: number; to: number; se
   coat: { from: 0.1, to: 0.62, seam: 0.8 },
 };
 
+/** The deepest a sleeve's crease goes, as a share of the garment's thickness, and how wide
+ *  it is across the width. A sleeve hangs AGAINST the body, so the line between them is a
+ *  soft valley a finger wide, not a cut: the first version was 0.6 deep and 0.05 wide,
+ *  which drew a hard dark rule down both sides of every shirt. */
+export const SLEEVE_CREASE = 0.32;
+const SLEEVE_CREASE_WIDTH = 0.1;
+
 /** How deep the crease is, as a share of the garment's thickness, between a sleeve and the
  *  body it hangs against at `s` across (-1 to 1) and `t` down: the line that makes a
  *  sleeve read as a sleeve rather than a wider body. Nothing outside the sleeves' run. */
 export function sleeveCrease(kind: GarmentKind, s: number, t: number): number {
   const sl = SLEEVES[kind];
   if (!sl) return 0;
-  const run = smooth(clamp01((t - sl.from) / 0.04)) * smooth(clamp01((sl.to - t) / 0.04));
-  return 0.6 * run * Math.exp(-(((Math.abs(s) - sl.seam) / 0.05) ** 2));
+  const run = smooth(clamp01((t - sl.from) / 0.06)) * smooth(clamp01((sl.to - t) / 0.06));
+  return SLEEVE_CREASE * run * Math.exp(-(((Math.abs(s) - sl.seam) / SLEEVE_CREASE_WIDTH) ** 2));
 }
 
-function buildGarment(kind: GarmentKind): SoftMeshData {
-  const { n, amp } = GARMENT_FOLDS[kind];
-  const across = even(-1, 1, 16);
-  const down = even(0, 1, 26);
+/** The most a sleeve's tube lifts the garment's thickness above the body's lens, which is
+ *  1 at the centre; the lens is scaled down by it so the garment still fits its box. */
+export const SLEEVE_TUBE_MAX = 1.08;
+
+/** How thick a sleeve holds the cloth at `s` across and `t` down, on the body lens's scale:
+ *  a round tube centred halfway between the seam and the edge, as tall as the sleeve's run.
+ *  0 where there is no sleeve. */
+export function sleeveTube(kind: GarmentKind, s: number, t: number): number {
+  const sl = SLEEVES[kind];
+  if (!sl) return 0;
+  const run = smooth(clamp01((t - sl.from) / 0.05)) * smooth(clamp01((sl.to - t) / 0.05));
+  const half = (1 - sl.seam) / 2;
+  const off = (Math.abs(s) - (sl.seam + half)) / (half * 1.1);
+  return run * SLEEVE_TUBE_MAX * Math.sqrt(Math.max(0, 1 - off * off));
+}
+
+/** How many drapes each kind is built in. A rail picks one per garment by seed, so
+ *  neighbours hang differently while a rail of any length still draws in a few batches. */
+export const DRAPE_VARIANTS = 3;
+
+/** One fold of a hanging garment: a ridge across the width, `f` ridges to the width,
+ *  at phase `phase`, drifting `lean` of a ridge sideways from shoulder to hem. */
+type Fold = { f: number; phase: number; amp: number; lean: number };
+
+/** The folds of one drape: two to three ridges at irregular spacing and depth around the
+ *  kind's `n`. Real cloth on a hanger falls in pipe folds from the hanger's two ends,
+ *  uneven, and opening out toward the hem; a single sine at one spacing is the ruled
+ *  corduroy look this replaced. Deterministic per kind and variant. */
+export function garmentFolds(kind: GarmentKind, variant: number): Fold[] {
+  const { n } = GARMENT_FOLDS[kind];
+  const r = (salt: string) => softHash(`${kind}:${variant}`, salt);
+  const folds: Fold[] = [
+    // the main folds, near the kind's own count
+    { f: n * (0.8 + 0.4 * r('f0')), phase: 2 * Math.PI * r('p0'), amp: 0.62, lean: 0.5 * (r('l0') - 0.5) },
+    // a broader, shallower swing of the whole panel
+    { f: Math.max(1, n * 0.5) * (0.8 + 0.4 * r('f1')), phase: 2 * Math.PI * r('p1'), amp: 0.28, lean: 0.4 * (r('l1') - 0.5) },
+    // and a finer ripple, mostly near the hem
+    { f: n * (1.7 + 0.6 * r('f2')), phase: 2 * Math.PI * r('p2'), amp: 0.16, lean: 0.8 * (r('l2') - 0.5) },
+  ];
+  return folds;
+}
+
+/** The fold offset, as a share of the garment's thickness, at `s` across (-1 to 1) and `t`
+ *  down: nothing at the shoulders, where the hanger holds the cloth flat, growing to the
+ *  hem, where it hangs free. Bounded by `amp` by construction (the fold amplitudes sum to
+ *  at most 1.06, scaled by `amp / 1.06`). */
+export function garmentFold(kind: GarmentKind, variant: number, s: number, t: number): number {
+  const { amp } = GARMENT_FOLDS[kind];
+  const grow = 0.2 + 0.8 * smooth(t / 0.7);
+  let sum = 0;
+  for (const fold of garmentFolds(kind, variant)) {
+    const ripple = fold.amp < 0.2 ? smooth(t / 0.9) : 1;
+    sum += fold.amp * ripple * Math.sin(Math.PI * fold.f * (s + 1) + fold.phase + 2 * Math.PI * fold.lean * t);
+  }
+  return 0.5 * amp * grow * (sum / 1.06);
+}
+
+/** Half the garment's thickness at `s` across and `t` down, as a share of its box, before
+ *  the folds move it. It grows from nothing at the fold over the hanger, so the top is
+ *  closed; a sleeve is a tube hanging beside the body, so outside its seam the cloth stands
+ *  proud rather than thinning to the edge. At most `0.5 × (1 − amp)`, which with the folds'
+ *  `0.5 × amp` keeps every garment inside its box. */
+export function garmentLens(kind: GarmentKind, s: number, t: number): number {
+  const { amp } = GARMENT_FOLDS[kind];
+  const body = Math.sqrt(Math.max(0, 1 - s * s));
+  return ((0.5 * (1 - amp)) / SLEEVE_TUBE_MAX) * Math.max(body, sleeveTube(kind, s, t)) * Math.sqrt(smooth(t / 0.14)) * (1 - sleeveCrease(kind, s, t));
+}
+
+function buildGarment(kind: GarmentKind, variant: number): SoftMeshData {
+  const { amp } = GARMENT_FOLDS[kind];
+  const across = even(-1, 1, 24);
+  const down = even(0, 1, 30);
   const b = new Builder();
   for (const sign of [1, -1] as const) {
     b.grid(
       across,
       down,
       (s, t) => {
-        // Thickness grows from nothing at the fold over the hanger, so the top is closed.
-        const lens = 0.5 * (1 - amp) * Math.sqrt(Math.max(0, 1 - s * s)) * Math.sqrt(smooth(t / 0.14)) * (1 - sleeveCrease(kind, s, t));
-        const fold = 0.5 * amp * (0.35 + 0.65 * t) * Math.sin(Math.PI * n * (s + 1) * 0.5 + 0.4 * n);
-        return [sign * lens + fold, 0.5 - t, s * garmentHalfWidth(kind, t)];
+        const lens = garmentLens(kind, s, t);
+        const fold = garmentFold(kind, variant, s, t);
+        // The folds take up cloth: the hem pulls in a little where it folds deepest, so the
+        // outline is not a ruler-straight edge either.
+        const hw = garmentHalfWidth(kind, t) * (1 - 0.06 * smooth(t) * Math.abs(fold) / Math.max(1e-9, 0.5 * amp));
+        return [sign * lens + fold, 0.5 - t, s * hw];
       },
       sign < 0,
     );
@@ -658,12 +737,18 @@ function buildGarment(kind: GarmentKind): SoftMeshData {
   return b.done();
 }
 
-export const GARMENT_MESH: Readonly<Record<GarmentKind, SoftMeshData>> = {
-  shirt: buildGarment('shirt'),
-  trousers: buildGarment('trousers'),
-  dress: buildGarment('dress'),
-  coat: buildGarment('coat'),
+/** Every drape of every kind, indexed `[kind][variant]`. */
+export const GARMENT_MESH: Readonly<Record<GarmentKind, readonly SoftMeshData[]>> = {
+  shirt: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('shirt', v)),
+  trousers: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('trousers', v)),
+  dress: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('dress', v)),
+  coat: Array.from({ length: DRAPE_VARIANTS }, (_, v) => buildGarment('coat', v)),
 };
+
+/** Which drape a garment hangs in, seeded per garment. */
+export function garmentDrape(seed: string): number {
+  return Math.floor(softHash(seed, 'drape') * DRAPE_VARIANTS) % DRAPE_VARIANTS;
+}
 
 // ─── Shoes ───────────────────────────────────────────────────────────────────
 //

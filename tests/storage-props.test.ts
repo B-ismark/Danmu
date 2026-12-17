@@ -191,7 +191,9 @@ describe('clothesRail — the frame finishes at the outline, the clothes hang in
       const narrow = clothesRail({ id, dimMM: [r.min[0], 450, 1600] }).garments;
       const wide = clothesRail({ id, dimMM: [r.max[0], 450, 1600] }).garments;
       expect(wide.length).toBeGreaterThan(narrow.length);
-      expect(Math.max(...wide.map((g) => g.thick))).toBeLessThanOrEqual(0.06);
+      // a garment is 40–95 mm front to back however long the rail
+      expect(Math.max(...wide.map((g) => g.thick))).toBeLessThanOrEqual(0.095);
+      expect(Math.min(...wide.map((g) => g.thick))).toBeGreaterThanOrEqual(0.04);
     }
   });
 });

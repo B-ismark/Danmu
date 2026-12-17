@@ -2275,7 +2275,10 @@ export function clothesRail(part: { id: string; dimMM: readonly number[] }): {
   const hi = postX - pipe - 0.06;
   let x = lo;
   while (true) {
-    const thick = 0.025 + rand() * 0.035;
+    // 40–95 mm front to back: a shirt on a hanger holds the hanger's shoulders open and a
+    // coat more, and the folds need depth to fold into. The first rails hung 25–60 mm
+    // panels, so every garment read as a flat card seen edge-on.
+    const thick = 0.04 + rand() * 0.055;
     if (x + thick > hi) break;
     const long = rand() < 0.3;
     const length = Math.min(long ? 1.0 + rand() * 0.15 : 0.62 + rand() * 0.16, top - floor);

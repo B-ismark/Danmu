@@ -5,6 +5,8 @@
 // double bed, etc).
 
 import { Color } from 'three';
+import { MirrorGlass } from './MirrorGlass';
+import { DISC_SEGMENTS } from '@/lib/mirror';
 import { GlassMaterial } from './GlassMaterial';
 import { CurtainMaterial } from './CurtainMaterial';
 import { Box, BoxInstances, LeafInstances, RoundInstances, SoftInstances, SoftMesh, StemInstances, type InstanceItem } from './Box';
@@ -16,7 +18,7 @@ import { Billow, Spin, Sway } from './Motion';
 import { flutterFor, swayFor } from '@/lib/ambient';
 import { signed, toneLightness } from '@/lib/vary';
 import { bookParts, shelfBooks } from '@/lib/shelf-books';
-import { CLOTH_PATTERNS, garmentPattern, rugAspect, rugFringe, rugPattern, rugPile } from '@/lib/cloth-pattern';
+import { garmentPattern, type ClothPattern, rugAspect, rugFringe, rugPattern, rugPile } from '@/lib/cloth-pattern';
 import { clothMap, rugMap } from '@/lib/textures';
 import {
   clothesRail,
@@ -49,8 +51,9 @@ import {
   CURTAIN_RING_R,
   CUSHION_MESH,
   HEADBOARD_T,
-  GARMENT_KINDS,
   GARMENT_MESH,
+  type GarmentKind,
+  garmentDrape,
   SHOE_KINDS,
   SHOE_LINING_MESH,
   SHOE_SOLE_MESH,
@@ -551,7 +554,7 @@ function HardParts({ parts, bodyC, look }: { parts: HardPart[]; bodyC: string; l
           // its face to the front.
           return (
             <mesh key={p.key} position={p.pos} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
-              <cylinderGeometry args={[p.r, p.r, p.t, 28]} />
+              <cylinderGeometry args={[p.r, p.r, p.t, DISC_SEGMENTS]} />
               {material}
             </mesh>
           );
@@ -984,15 +987,24 @@ function ClothesRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) 
     hooks.push({ pos: [g.x, topY - pipe - 0.0015, (pipe + 0.0035) / 2], size: [0.0026, 0.0026, pipe + 0.0035] });
     hangers.push({ pos: [g.x, g.top, 0], size: [0.012, 0.016, 0.03] });
   }
-  // One instanced set per kind of garment and the cloth it is woven in, each hung in the
-  // box `clothesRail` gives it.
-  const patternOf = (g: (typeof rail.garments)[number]) => garmentPattern(`${railId}:${g.x.toFixed(4)}`, g.kind);
-  const byKind = GARMENT_KINDS.flatMap((kind) => CLOTH_PATTERNS.map((pattern) => ({ kind, pattern }))).map(({ kind, pattern }) => {
-    const hung = rail.garments.filter((g) => g.kind === kind && patternOf(g) === pattern);
+  // One instanced set per kind of garment, the cloth it is woven in and the way it drapes,
+  // each hung in the box `clothesRail` gives it.
+  const seedOf = (g: (typeof rail.garments)[number]) => `${railId}:${g.x.toFixed(4)}`;
+  // Grouped in one pass: only the combinations actually on the rail become a batch.
+  const groups = new Map<string, { kind: GarmentKind; pattern: ClothPattern; drape: number; hung: typeof rail.garments }>();
+  for (const g of rail.garments) {
+    const pattern = garmentPattern(seedOf(g), g.kind);
+    const drape = garmentDrape(seedOf(g));
+    const k = `${g.kind}:${pattern}:${drape}`;
+    const set = groups.get(k);
+    if (set) set.hung.push(g);
+    else groups.set(k, { kind: g.kind, pattern, drape, hung: [g] });
+  }
+  const byKind = [...groups.values()].map(({ kind, pattern, drape, hung }) => {
     const items: SoftItem[] = hung.map((g) => ({ pos: [g.x, g.top - g.length / 2, 0], size: [g.thick, g.length, g.width] }));
     const tone = (k: number) => (locked ? shade(SCENE.lockedTint, 10) : shade(DECOR.garment[hung[k].tone % DECOR.garment.length], 7 * signed(railId, `light:${hung[k].x.toFixed(4)}`)));
-    return { kind, pattern, items, tone };
-  }).filter((set) => set.items.length > 0);
+    return { kind, pattern, drape, items, tone };
+  });
   return (
     <>
       {[-1, 1].map((sx) => (
@@ -1037,8 +1049,8 @@ function ClothesRackGeo({ part, locked }: { part: ScenePart; locked: boolean }) 
       ))}
       {hangers.length > 0 && <BoxInstances items={hangers} color={hangerWood} surface={{ roughness: 0.6 }} />}
       {hooks.length > 0 && <BoxInstances items={hooks} color={DETAIL.steel} surface={SURFACE.metal} />}
-      {byKind.map(({ kind, pattern, items, tone }) => (
-        <SoftInstances key={`${kind}:${pattern}`} mesh={GARMENT_MESH[kind]} items={items} color="#ffffff" colorOf={tone} surface={pattern === 'plain' ? SURFACE.fabric : { ...SURFACE.fabric, map: clothMap(pattern) }} doubleSide />
+      {byKind.map(({ kind, pattern, drape, items, tone }) => (
+        <SoftInstances key={`${kind}:${pattern}:${drape}`} mesh={GARMENT_MESH[kind][drape]} items={items} color="#ffffff" colorOf={tone} surface={{ ...SURFACE.fabric, map: clothMap(pattern) }} doubleSide />
       ))}
     </>
   );
@@ -1352,10 +1364,16 @@ function MirrorGeo({ part, oval }: { part: ScenePart; oval: boolean }) {
     return (
       <group scale={[1, part.dimMM[2] / part.dimMM[0], 1]}>
         <HardParts parts={ovalMirrorForm(part.dimMM)} bodyC={frame} look={look} />
+        <MirrorGlass dimMM={part.dimMM} oval />
       </group>
     );
   }
-  return <HardParts parts={mirrorForm(part.dimMM)} bodyC={frame} look={look} />;
+  return (
+    <>
+      <HardParts parts={mirrorForm(part.dimMM)} bodyC={frame} look={look} />
+      <MirrorGlass dimMM={part.dimMM} oval={false} />
+    </>
+  );
 }
 
 /** Drawn at its stored size by `windowForm`: a frame and casement sashes in the opening,
