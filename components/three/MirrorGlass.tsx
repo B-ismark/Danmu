@@ -14,23 +14,28 @@
 // four render targets it allocates — every remount leaked them.
 //
 // It also shows what the dollhouse cut-away hides from the camera — the curtain on the wall
-// you are looking through. The reflection is seen from the room side of that wall, so the
-// pass runs inside `withCutAwayRevealed` (`lib/cut-away-reveal.ts`). The wall itself needs
-// nothing: culling asks the mirror's camera afresh, and that camera sees its inner face.
+// you are looking through. The pass runs inside `withCutAwaySeenFrom` with the Reflector's
+// own eye (`mirroredEye`, `lib/cut-away-reveal.ts`), so each piece is hidden or shown as
+// that eye would cut it — the same answer culling gives the plaster behind it.
 //
 // On "Fast" there is no pane at all, and the plain tinted glass `HardParts` draws under it
 // is the mirror.
 
 import { useEffect, useMemo } from 'react';
-import { CircleGeometry, PlaneGeometry } from 'three';
+import { CircleGeometry, Matrix4, PlaneGeometry, Vector3, type Camera } from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { withCutAwayRevealed } from '@/lib/cut-away-reveal';
-import { mirrorPane } from '@/lib/mirror';
+import { withCutAwaySeenFrom } from '@/lib/cut-away-reveal';
+import { mirroredEye, mirrorPane } from '@/lib/mirror';
 import { DETAIL } from '@/lib/scene-palette';
 import { useStudio } from '@/lib/store';
 
 /** Reflection texture size: enough to read a sofa in a wall mirror. */
 const RESOLUTION = 512;
+
+const paneAt = new Vector3();
+const eyeAt = new Vector3();
+const facing = new Vector3();
+const turn = new Matrix4();
 
 export function MirrorGlass({ dimMM, oval }: { dimMM: readonly number[]; oval: boolean }) {
   const high = useStudio((s) => s.quality === 'high');
@@ -50,7 +55,19 @@ function Pane({ dimMM, oval }: { dimMM: readonly number[]; oval: boolean }) {
       clipBias: 0.003,
     });
     const pass = r.onBeforeRender.bind(r);
-    r.onBeforeRender = (...args) => withCutAwayRevealed(() => pass(...args));
+    r.onBeforeRender = (...args) => {
+      // The eye the Reflector is about to draw from, worked out as it does.
+      const camera: Camera = args[2];
+      paneAt.setFromMatrixPosition(r.matrixWorld);
+      eyeAt.setFromMatrixPosition(camera.matrixWorld);
+      facing.set(0, 0, 1).applyMatrix4(turn.extractRotation(r.matrixWorld));
+      const pane = paneAt.toArray();
+      const normal = facing.toArray();
+      const eye = mirroredEye(eyeAt.toArray(), pane, normal);
+      // Facing away, the Reflector returns without drawing: nothing to re-ask.
+      if (!eye) return pass(...args);
+      withCutAwaySeenFrom({ eye, pane, normal }, () => pass(...args));
+    };
     return r;
     // `key` names everything the geometry is built from
     // eslint-disable-next-line react-hooks/exhaustive-deps
