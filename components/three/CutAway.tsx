@@ -22,20 +22,26 @@
 // one you are working on stays in view, and takes clicks, on the wall the camera
 // looks through. Let go of the selection and it goes with its wall again.
 //
+// A MIRROR still sees it. Its reflection is drawn from the room side of this wall, so the
+// piece is shown for the length of that pass and hidden again after it
+// (`lib/cut-away-reveal.ts`). Colour and depth only: the clicks stay with the main camera.
+//
 // Re-applied every frame while cut away, not just on the transition: a recolour
 // or a model change remounts the piece's inline materials fresh, and those would
 // otherwise draw until the camera next crossed the wall. The work is a traverse
 // of one wall piece's handful of meshes, on frames that are being drawn anyway.
 
 import { useFrame } from '@react-three/fiber';
-import { useRef, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import type { Group, Material, Mesh, Raycaster, Intersection } from 'three';
+import { registerCutAwayHider } from '@/lib/cut-away-reveal';
 import { cutAwayHides } from '@/lib/near-wall';
 
 type Saved = { __cutDepthWrite?: boolean };
 const NO_PICK = (_r: Raycaster, _i: Intersection[]) => {};
 
 function apply(g: Group, cut: boolean) {
+  paint(g, cut);
   g.traverse((o) => {
     // Anything that DRAWS, not only meshes: drei's <Edges> outlines (an AC unit's
     // louvres, a table leg's edge line) and the selection highlight are line
@@ -49,6 +55,14 @@ function apply(g: Group, cut: boolean) {
     } else if (!cut && mesh.raycast === NO_PICK) {
       mesh.raycast = mesh.__cutRaycast!;
     }
+  });
+}
+
+/** The colour-and-depth half of `apply` — all a mirror's pass needs undone. */
+function paint(g: Group, cut: boolean) {
+  g.traverse((o) => {
+    const mesh = o as Mesh;
+    if (!mesh.material) return;
     const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as Array<Material & { userData: Saved }>;
     for (const m of mats) {
       if (cut) {
@@ -75,6 +89,18 @@ export function CutAway({
   held: boolean;
 }) {
   const was = useRef(false);
+  useEffect(
+    () =>
+      registerCutAwayHider({
+        reveal: () => {
+          if (was.current && groupRef.current) paint(groupRef.current, false);
+        },
+        hide: () => {
+          if (was.current && groupRef.current) paint(groupRef.current, true);
+        },
+      }),
+    [groupRef],
+  );
   useFrame(({ camera }) => {
     const g = groupRef.current;
     if (!g) return;

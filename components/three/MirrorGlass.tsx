@@ -13,12 +13,18 @@
 // `visible` after each pass (so a visibility gate cannot stop it), and never disposes the
 // four render targets it allocates — every remount leaked them.
 //
+// It also shows what the dollhouse cut-away hides from the camera — the curtain on the wall
+// you are looking through. The reflection is seen from the room side of that wall, so the
+// pass runs inside `withCutAwayRevealed` (`lib/cut-away-reveal.ts`). The wall itself needs
+// nothing: culling asks the mirror's camera afresh, and that camera sees its inner face.
+//
 // On "Fast" there is no pane at all, and the plain tinted glass `HardParts` draws under it
 // is the mirror.
 
 import { useEffect, useMemo } from 'react';
 import { CircleGeometry, PlaneGeometry } from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { withCutAwayRevealed } from '@/lib/cut-away-reveal';
 import { mirrorPane } from '@/lib/mirror';
 import { DETAIL } from '@/lib/scene-palette';
 import { useStudio } from '@/lib/store';
@@ -37,12 +43,15 @@ function Pane({ dimMM, oval }: { dimMM: readonly number[]; oval: boolean }) {
   const key = pane.shape === 'rect' ? `r:${pane.w}:${pane.h}` : `c:${pane.r}:${pane.segments}`;
   const reflector = useMemo(() => {
     const geometry = pane.shape === 'rect' ? new PlaneGeometry(pane.w, pane.h) : new CircleGeometry(pane.r, pane.segments);
-    return new Reflector(geometry, {
+    const r = new Reflector(geometry, {
       textureWidth: RESOLUTION,
       textureHeight: RESOLUTION,
       color: DETAIL.mirror,
       clipBias: 0.003,
     });
+    const pass = r.onBeforeRender.bind(r);
+    r.onBeforeRender = (...args) => withCutAwayRevealed(() => pass(...args));
+    return r;
     // `key` names everything the geometry is built from
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
