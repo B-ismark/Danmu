@@ -30,8 +30,9 @@ export type SelectionBase = {
    *  up the wall (x × y). */
   size: [number, number];
   /** The hole in its middle, the same two axes: the piece's own footprint, so the
-   *  frame covers nothing of it — only the margin is drawn. */
-  hole: [number, number];
+   *  frame covers nothing of it — only the margin is drawn. `null` for a refusal,
+   *  which is a solid slab: see `selectionBase`. */
+  hole: [number, number] | null;
   /** The hole's corner radius. */
   holeRadius: number;
   /** How thick it is, off that surface. */
@@ -69,8 +70,18 @@ function marginFor(a: number, b: number): number {
 
 /** The base for a piece of this anchor and REAL size (mm, `[w, d, h]`). The frame
  *  is the one a piece's geometry is authored in: a floor piece's origin is its
- *  foot, everything else is centred on its origin, and the front is +Z. */
-export function selectionBase(anchor: Anchor, sizeMM: [number, number, number]): SelectionBase {
+ *  foot, everything else is centred on its origin, and the front is +Z.
+ *
+ *  A REFUSED piece (`refused`, the spot it is being carried to will not take it) gets
+ *  the solid slab back, full thickness on the floor: a frame tints only a 20–60 mm
+ *  ring, which on a rug is a thin red line round a rug, not a "no" (the user,
+ *  2026-12-17). Nobody is choosing a weave mid-drag, so covering the piece costs
+ *  nothing there. */
+export function selectionBase(
+  anchor: Anchor,
+  sizeMM: [number, number, number],
+  { refused = false }: { refused?: boolean } = {},
+): SelectionBase {
   const w = sizeMM[0] / 1000;
   const d = sizeMM[1] / 1000;
   const h = sizeMM[2] / 1000;
@@ -79,7 +90,7 @@ export function selectionBase(anchor: Anchor, sizeMM: [number, number, number]):
   const margin = marginFor(a, b);
   const size: [number, number] = [a + 2 * margin, b + 2 * margin];
   const radius = Math.min(0.05, Math.min(size[0], size[1]) / 4);
-  const hole: [number, number] = [a, b];
+  const hole: [number, number] | null = refused ? null : [a, b];
   // Inset from the outer corner by the margin, as an offset curve would be. It cannot
   // pass the hole's short side: `radius` is at most a quarter of the outer one, so this
   // is at most a quarter of the hole's minus half a margin.
@@ -95,7 +106,7 @@ export function selectionBase(anchor: Anchor, sizeMM: [number, number, number]):
   const common = { size, hole, holeRadius, radius, margin };
   if (wall) return { plane: 'wall', ...common, thickness: inside(d), at: -d / 2 + BASE_LIFT };
   if (anchor === 'ceiling') return { plane: 'ceiling', ...common, thickness: inside(h), at: h / 2 - BASE_LIFT };
-  return { plane: 'floor', ...common, thickness: beside(h), at: BASE_LIFT };
+  return { plane: 'floor', ...common, thickness: refused ? BASE_THICKNESS : beside(h), at: BASE_LIFT };
 }
 
 function roundedRect<T extends Path>(s: T, w: number, l: number, r: number): T {
@@ -122,6 +133,6 @@ export function selectionShapes(b: Pick<SelectionBase, 'size' | 'hole' | 'radius
 } {
   const frame = roundedRect(new Shape(), b.size[0], b.size[1], b.radius);
   // three rewinds a hole itself, whichever way it is drawn.
-  frame.holes.push(roundedRect(new Path(), b.hole[0], b.hole[1], b.holeRadius));
+  if (b.hole) frame.holes.push(roundedRect(new Path(), b.hole[0], b.hole[1], b.holeRadius));
   return { frame, outline: roundedRect(new Shape(), b.size[0], b.size[1], b.radius) };
 }

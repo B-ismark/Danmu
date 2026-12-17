@@ -73,7 +73,7 @@ cannot tell you: how a change looks, feels, sounds or behaves on a real device.
 
 ### The selection cue is a frame, and bouclé is shallower
 - **Where:** Any starter room → select the rug, switch its fabric Linen / Velvet / Bouclé; select the sofa, a table on legs, a round rug, a TV; drag the rug onto a spot that refuses it. Set the sofa to Bouclé under a lamp.
-- **Wrong looks like:** the rug's weave still hidden under frosted white; a terracotta line flickering on the sofa's sides or a rectangle drawn between a table's legs; judge whether a refused rug's red ring alone reads as no, and a round rug in a square frame as fine; bouclé reading as gravel, or now as plain flat cloth.
+- **Wrong looks like:** the rug's weave still hidden under frosted white; a terracotta line flickering on the sofa's sides or a rectangle drawn between a table's legs; a refused rug not going red all over (it is a solid slab again while refused), or the frame not coming back once it is dropped somewhere legal; judge whether a round rug in a square frame as fine; bouclé reading as gravel, or now as plain flat cloth.
 - **Needs:** any browser; the bouclé half a real GPU.
 - **Rides:** branch `selection-frame`
 
