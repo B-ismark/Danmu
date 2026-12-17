@@ -71,6 +71,12 @@ cannot tell you: how a change looks, feels, sounds or behaves on a real device.
 
 *What is left needs a real GPU, a 3D-only gesture, touch, or a person reading a sentence.*
 
+### The selection cue is a frame, and bouclé is shallower
+- **Where:** Any starter room → select the rug, switch its fabric Linen / Velvet / Bouclé; select the sofa, a table on legs, a round rug, a TV; drag the rug onto a spot that refuses it. Set the sofa to Bouclé under a lamp.
+- **Wrong looks like:** the rug's weave still hidden under frosted white; a terracotta line flickering on the sofa's sides or a rectangle drawn between a table's legs; judge whether a refused rug's red ring alone reads as no, and a round rug in a square frame as fine; bouclé reading as gravel, or now as plain flat cloth.
+- **Needs:** any browser; the bouclé half a real GPU.
+- **Rides:** branch `selection-frame`
+
 ### No floor streak under a dragged bed; outlines keep their colours
 - **Where:** Seeded bedroom, 3D: drag the bed slowly across its nightstands and back; select and hover pieces, select a wall, trigger a refused move.
 - **Wrong looks like:** a dark band across the floor; a missing outline (bed legs, selection rim, wall frame); any outline drawn white instead of terracotta (selected), sage (hover), red (refused).

@@ -1,8 +1,9 @@
 'use client';
 
 // What a piece looks like while it is under the pointer, selected, carried, or
-// refused: a translucent base under it, the size of its footprint and a little
-// more (see `lib/selection-base.ts` for the why and the measurements).
+// refused: a translucent frame round it, hollow where the piece stands, so a rug's
+// new weave is not seen through frosted paper (see `lib/selection-base.ts` for the
+// why and the measurements).
 //
 //   • hovered  → a faint frosted base, sage rim
 //   • selected → a clearer frosted base, terracotta rim — the same while carried
@@ -20,27 +21,11 @@
 // would stand on a slab twice as thick.
 
 import { useEffect, useMemo } from 'react';
-import { ExtrudeGeometry, Shape } from 'three';
+import { ExtrudeGeometry } from 'three';
 import { SCENE } from '@/lib/scene-palette';
-import { selectionBase } from '@/lib/selection-base';
+import { selectionBase, selectionShapes } from '@/lib/selection-base';
 import type { Anchor } from '@/lib/physics';
 import { Edges } from './strokes';
-
-function roundedRect(w: number, l: number, r: number): Shape {
-  const s = new Shape();
-  const x = -w / 2;
-  const y = -l / 2;
-  s.moveTo(x + r, y);
-  s.lineTo(x + w - r, y);
-  s.quadraticCurveTo(x + w, y, x + w, y + r);
-  s.lineTo(x + w, y + l - r);
-  s.quadraticCurveTo(x + w, y + l, x + w - r, y + l);
-  s.lineTo(x + r, y + l);
-  s.quadraticCurveTo(x, y + l, x, y + l - r);
-  s.lineTo(x, y + r);
-  s.quadraticCurveTo(x, y, x + r, y);
-  return s;
-}
 
 const noRaycast = () => null;
 
@@ -60,17 +45,25 @@ export function Highlight({
 }) {
   const base = selectionBase(anchor, sizeMM);
   const [a, b] = base.size;
+  const [ha, hb] = base.hole;
 
-  const geometry = useMemo(
-    () =>
-      new ExtrudeGeometry(roundedRect(a, b, base.radius), {
-        depth: base.thickness,
-        bevelEnabled: false,
-        curveSegments: 6,
-      }),
-    [a, b, base.radius, base.thickness],
+  // Two solids from one outline: the frame that is drawn, and the same outline WITHOUT
+  // its hole, which draws nothing and carries the rim. The rim round the hole would lie
+  // exactly on the piece's own sides at the same depth, a coloured line fighting the
+  // sofa's side for every pixel, and under a table it would draw a rectangle between the
+  // legs. Only the outer edge is the cue.
+  const [geometry, rimGeometry] = useMemo(() => {
+    const { frame, outline } = selectionShapes({ size: [a, b], hole: [ha, hb], radius: base.radius, holeRadius: base.holeRadius });
+    const opts = { depth: base.thickness, bevelEnabled: false, curveSegments: 6 };
+    return [new ExtrudeGeometry(frame, opts), new ExtrudeGeometry(outline, opts)];
+  }, [a, b, ha, hb, base.radius, base.holeRadius, base.thickness]);
+  useEffect(
+    () => () => {
+      geometry.dispose();
+      rimGeometry.dispose();
+    },
+    [geometry, rimGeometry],
   );
-  useEffect(() => () => geometry.dispose(), [geometry]);
 
   // From lib/scene-palette. The slab itself is frosted paper, and only its rim
   // carries the brand hue — sage for a hover, terracotta for a selection, the same
@@ -108,6 +101,10 @@ export function Highlight({
         renderOrder={2}
       >
         <meshBasicMaterial transparent opacity={fill} color={fillColor} depthWrite={false} />
+      </mesh>
+      <mesh geometry={rimGeometry} position={position} rotation={flat ? [-Math.PI / 2, 0, 0] : [0, 0, 0]} raycast={noRaycast}>
+        {/* Draws nothing — not `visible={false}`, which would hide the rim with it. */}
+        <meshBasicMaterial colorWrite={false} depthWrite={false} />
         <Edges threshold={20} raycast={noRaycast} color={rimColor} transparent opacity={rim} depthWrite={false} />
       </mesh>
     </group>

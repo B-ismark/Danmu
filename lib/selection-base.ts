@@ -12,7 +12,15 @@
 // stands on) for a floor piece, against the plaster behind a wall piece, and up
 // against the slab for a ceiling one. The piece covers most of it; the margin that
 // shows round the edge is the cue.
+//
+// It is a FRAME, not a slab: hollow where the piece stands, and never taller than
+// the piece. A solid frosted slab under a rug is a frosted slab OVER a rug — 24 mm of
+// translucent paper laid across 10 mm of pile — so changing a rug's weave changed
+// nothing anyone could see while it was selected, which is the only time anyone
+// changes it (the user, 2026-12-17). The hole is the piece's own footprint, so
+// whatever is under the piece is the piece; the rim round it still says "this one".
 
+import { Path, Shape } from 'three';
 import type { Anchor } from './physics';
 
 export type SelectionBase = {
@@ -21,6 +29,11 @@ export type SelectionBase = {
   /** Its two lengths in that plane: across × along the floor (x × z), or across ×
    *  up the wall (x × y). */
   size: [number, number];
+  /** The hole in its middle, the same two axes: the piece's own footprint, so the
+   *  frame covers nothing of it — only the margin is drawn. */
+  hole: [number, number];
+  /** The hole's corner radius. */
+  holeRadius: number;
   /** How thick it is, off that surface. */
   thickness: number;
   /** Its corners' radius, in plan. */
@@ -66,11 +79,49 @@ export function selectionBase(anchor: Anchor, sizeMM: [number, number, number]):
   const margin = marginFor(a, b);
   const size: [number, number] = [a + 2 * margin, b + 2 * margin];
   const radius = Math.min(0.05, Math.min(size[0], size[1]) / 4);
+  const hole: [number, number] = [a, b];
+  // Inset from the outer corner by the margin, as an offset curve would be. It cannot
+  // pass the hole's short side: `radius` is at most a quarter of the outer one, so this
+  // is at most a quarter of the hole's minus half a margin.
+  const holeRadius = Math.max(0, radius - margin);
   // Behind a wall or ceiling piece the base is inside it, the margin all that shows,
   // so it must not be thicker than the piece: a 15 mm mirror would otherwise wear its
   // base's frosted face 11 mm in front of the glass.
   const inside = (t: number) => Math.min(BASE_THICKNESS, Math.max(BASE_LIFT, t - 2 * BASE_LIFT));
-  if (wall) return { plane: 'wall', size, thickness: inside(d), radius, margin, at: -d / 2 + BASE_LIFT };
-  if (anchor === 'ceiling') return { plane: 'ceiling', size, thickness: inside(h), radius, margin, at: h / 2 - BASE_LIFT };
-  return { plane: 'floor', size, thickness: BASE_THICKNESS, radius, margin, at: BASE_LIFT };
+  // A floor piece's frame stands beside it, so the bound is the piece's height:
+  // a rug's frame is a rim no prouder than the rug, not a kerb round it.
+  // Never thinner than a millimetre, which a 3 mm mat still clears.
+  const beside = (t: number) => Math.min(BASE_THICKNESS, Math.max(BASE_LIFT / 2, t - BASE_LIFT));
+  const common = { size, hole, holeRadius, radius, margin };
+  if (wall) return { plane: 'wall', ...common, thickness: inside(d), at: -d / 2 + BASE_LIFT };
+  if (anchor === 'ceiling') return { plane: 'ceiling', ...common, thickness: inside(h), at: h / 2 - BASE_LIFT };
+  return { plane: 'floor', ...common, thickness: beside(h), at: BASE_LIFT };
+}
+
+function roundedRect<T extends Path>(s: T, w: number, l: number, r: number): T {
+  const x = -w / 2;
+  const y = -l / 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + l - r);
+  s.quadraticCurveTo(x + w, y + l, x + w - r, y + l);
+  s.lineTo(x + r, y + l);
+  s.quadraticCurveTo(x, y + l, x, y + l - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+/** The base's two outlines in its own plane, centred: the FRAME that is drawn (outline
+ *  with the piece's footprint cut out of it), and the bare outline the rim is traced
+ *  from. Here rather than in the renderer so the hole is testable. */
+export function selectionShapes(b: Pick<SelectionBase, 'size' | 'hole' | 'radius' | 'holeRadius'>): {
+  frame: Shape;
+  outline: Shape;
+} {
+  const frame = roundedRect(new Shape(), b.size[0], b.size[1], b.radius);
+  // three rewinds a hole itself, whichever way it is drawn.
+  frame.holes.push(roundedRect(new Path(), b.hole[0], b.hole[1], b.holeRadius));
+  return { frame, outline: roundedRect(new Shape(), b.size[0], b.size[1], b.radius) };
 }
