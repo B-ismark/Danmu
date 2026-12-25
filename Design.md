@@ -308,7 +308,7 @@ materials, shaders and shadow maps (measured on a production build under softwar
 canvas area; leaving parks it off-screen at its last size (`visibility: hidden`,
 `inert`, `aria-hidden`) and `Room` gets `paused`, i.e. `frameloop="never"`. Coming
 back is a re-attach plus one `invalidate()`. Anything on the canvas that listens on
-`window` must check `roomHost.get().attached` (`CameraRig`'s arrow/Q/E handler does),
+`window` must check `roomHost.get().attached` (`CameraRig`'s arrow/Q/E/number-pad handler does),
 or it answers keys meant for the plan. Landing on the plan first still builds the 3D
 view on the first switch (only its chunk is warmed). `tests/room-host.test.ts`.
 
@@ -1550,7 +1550,13 @@ pair and they are **one row**, and the measured one survives in either photo ord
 - Click to select, drag to move, a ring to rotate, dots to stretch. The modes are
   **W** move, **R** rotate, **S** scale, armed on the 3D tab only
   (`KeyboardShortcuts.tsx`); **Q** and **E** orbit the camera (`CameraRig.tsx`) and are
-  not gizmo keys. Naming them here because "Maya-style modes" was all this said, and
+  not gizmo keys. The **number pad** is the camera's too, in Blender's layout
+  (`lib/numpad-nav.ts`): 4/6 swing, 8/2 raise and lower, +/− zoom, 1/3/7 front, side and
+  top, 9 the opposite side, 0 the corner, dot flies to the selection. It is read by
+  `e.code`, so Num Lock changes nothing — in particular the dot, which arrives as
+  `Delete` with the lock off, never removes a piece on the 3D tab (`isDeleteKey`, asked by the
+  shortcut and by the Catalog's rows). Flights run by the clock and go round the
+  room, not through it (`easeOffset`, `lib/camera-orbit.ts`). Naming them here because "Maya-style modes" was all this said, and
   `Draggable.tsx`'s own header filled the gap with "W=move E=rotate R=scale", which is
   wrong and was believed.
   - **Move has no handles: the piece is the handle.** The translate gizmo's arrows and

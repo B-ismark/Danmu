@@ -173,7 +173,8 @@ describe('help on the 2D plan says what the two lists are', () => {
 
     openHelp(MODEL);
     const model = groupTitles();
-    expect(model.length).toBe(5);
+    // One more than the plan's: the number pad flies the 3D camera only.
+    expect(model.length).toBe(6);
     const modelAt = model.indexOf('The two lists');
 
     // Pinned to the same literal on both cards, which IS the agreement. A third

@@ -19,6 +19,7 @@ import { RailSection } from './RailSection';
 import { RoomTools } from './RoomTools';
 import { duplicateSelection, removeParts } from './KeyboardShortcuts';
 import { THEMES, themeColorFor, type Theme } from '@/lib/themes';
+import { isDeleteKey } from '@/lib/numpad-nav';
 import { groupRows, type TreeRow } from '@/lib/part-rows';
 import type { ScenePart, Shape } from '@/lib/scene-spec';
 import { useRailIntent, type LeftSection } from '@/lib/rail-intent';
@@ -797,7 +798,7 @@ function PartRow({
         }
         break;
       case 'Delete':
-      case 'Backspace': if (onRow) { mine(); onDelete(); } break;
+      case 'Backspace': if (onRow && isDeleteKey(e.nativeEvent)) { mine(); onDelete(); } break;
     }
   }
 
@@ -979,7 +980,7 @@ function GroupRow({
       case 'Enter':
       case ' ': if (onRow) { mine(); onFrame(); } break;
       case 'Delete':
-      case 'Backspace': if (onRow) { mine(); onDelete(); } break;
+      case 'Backspace': if (onRow && isDeleteKey(e.nativeEvent)) { mine(); onDelete(); } break;
     }
   }
 

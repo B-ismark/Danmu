@@ -380,6 +380,12 @@ cannot tell you: how a change looks, feels, sounds or behaves on a real device.
 - **Needs:** any browser, a real scan with photos, a real phone.
 - **Rides:** `2b7e446` (B-ismark/Danmu#243), `5bac78c` (B-ismark/Danmu#242), `e12c0bb` (B-ismark/Danmu#241), `0e11438` (B-ismark/Danmu#256), `a2ec948` (B-ismark/Danmu#254), `9ac44bf` (B-ismark/Danmu#252)
 
+### The number pad flies the 3D camera
+- **Where:** 3D tab, click the room, then the pad: hold 4/6/8/2 and +/−; tap 1, 9, 3, 7, 0; select a piece you have dragged and tap the dot. Num Lock on, then off. How this works → Number pad.
+- **Wrong looks like:** a tap jumping rather than nudging; 9 cutting through the room instead of going round it; a hold that feels too fast, too slow or keeps drifting after release; the dot removing the piece; the view buttons feeling different from before.
+- **Needs:** a real number pad and a real GPU (poses checked headless at a few frames a second).
+- **Rides:** `d881698` (B-ismark/Danmu#353)
+
 ## Look and light
 
 *How the 3D room looks, lights and sounds, and what a scan builds into it.*

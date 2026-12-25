@@ -11,7 +11,7 @@ import { DEFAULT_APPEARANCE, SETTINGS_STORAGE_KEY, parseAppearance, type Appeara
 // fields in STUDIO_PREFS below survive a reload (see the persist config at the
 // bottom of this store). Everything else — selection, transforms, camera, open
 // drawers — is either per-room (saved by RoomSync) or genuinely ephemeral.
-type ViewPreset = 'free' | 'front' | 'top' | 'iso';
+type ViewPreset = 'free' | 'front' | 'side' | 'top' | 'iso';
 /** The two kinds of light — each drives lights, environment + background in Room.
  *
  *  An `as const` array with the union derived from it, for the reason
