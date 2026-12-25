@@ -39,6 +39,7 @@ import { ANNOUNCE_EVENT, announce } from '@/lib/announce';
 import { settingsHref } from '@/lib/settings-return';
 import { toast } from '@/components/ui/StorageToast';
 import { isHideInterfaceKey, toggleInterface } from '@/lib/hide-interface';
+import { isNumpadCameraKey } from '@/lib/numpad-nav';
 import { isPickingColor, setPickingColor } from '@/lib/eyedropper';
 
 export const STUDIO_SURFACE_ID = 'danmu-studio-surface';
@@ -57,6 +58,14 @@ function surfaceEl(): HTMLElement | null {
 export function studioSurfaceFocused(): boolean {
   const el = surfaceEl();
   return !!el && document.activeElement === el;
+}
+
+/** May a character key drive the room's camera? While the room has focus, or while
+ *  nothing does (a fresh load), and never over a field or an open dialog. */
+export function roomKeysArmed(target: EventTarget | null): boolean {
+  if (isTypingOrDialog(target)) return false;
+  const active = document.activeElement;
+  return studioSurfaceFocused() || !active || active === document.body;
 }
 
 /** Give the keyboard back to the room after a piece arrived from the Library.
@@ -685,6 +694,10 @@ export function KeyboardShortcuts() {
       // itself has focus (WCAG 2.1.4).
       if (!studioSurfaceFocused()) return;
 
+      // On the 3D tab the number pad is the camera's (`CameraRig`). Its dot arrives as
+      // Delete with Num Lock off, and "fly to the selection" must not remove it.
+      if (!onPlanTab.current && isNumpadCameraKey(e)) return;
+
       const s = useStudio.getState();
       switch (e.key) {
         case 'Delete':
@@ -752,13 +765,9 @@ export function KeyboardShortcuts() {
     // all. Space is how a keyboard user activates the button they have tabbed to;
     // swallowing it across the whole studio would cost more than the gesture is
     // worth.
-    function panKeyArmed(): boolean {
-      const active = document.activeElement;
-      return studioSurfaceFocused() || !active || active === document.body;
-    }
     function onSpaceDown(e: KeyboardEvent) {
       if (e.code !== 'Space') return;
-      if (isTypingOrDialog(e.target) || !panKeyArmed()) return;
+      if (!roomKeysArmed(e.target)) return;
       // Every repeat too, not just the first: Space scrolls the page otherwise.
       e.preventDefault();
       useStudio.getState().setPanKeyHeld(true);

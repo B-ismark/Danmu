@@ -7,11 +7,16 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { MOUSE, Vector3 } from 'three';
 import { useStudio } from '@/lib/store';
 import { roomHost } from '@/lib/room-host';
-import { useScene } from '@/lib/scene-store';
+import { currentRoomScene } from '@/lib/room-scene';
+import { CAMERA_LIMITS, easeOffset, orbitOffset } from '@/lib/camera-orbit';
+import { numpadHold, numpadPress, type NumpadHold, type NumpadPress } from '@/lib/numpad-nav';
+import { roomKeysArmed } from '@/components/studio/KeyboardShortcuts';
 
 const PRESETS = {
   free: { pos: [4.2, 3.6, 4.8] as const, target: [0, 1.0, 0] as const },
   front: { pos: [0, 1.6, 5.8] as const, target: [0, 1.2, 0] as const },
+  // The number pad's 3. No button of its own: the pill stays three words.
+  side: { pos: [5.8, 1.6, 0] as const, target: [0, 1.2, 0] as const },
   top: { pos: [0, 8.5, 0.2] as const, target: [0, 0, 0] as const },
   iso: { pos: [5.0, 4.5, 5.5] as const, target: [0, 1.0, 0] as const },
 };
@@ -26,9 +31,8 @@ export function CameraRig() {
   // KeyboardShortcuts, so the 2D plan can pan the same way.
   const panKey = useStudio((s) => s.panKeyHeld);
   const frameToken = useStudio((s) => s.frameSelectedToken);
-  const partsRef = useScene((s) => s.parts);
   const ctrlRef = useRef<OrbitControlsImpl>(null);
-  const { invalidate } = useThree();
+  const { camera, invalidate } = useThree();
   const targetCam = useRef(new Vector3());
   const targetLook = useRef(new Vector3());
   const animatingUntil = useRef(0);
@@ -60,7 +64,8 @@ export function CameraRig() {
     if (frameToken === 0) return;
     const selectedId = useStudio.getState().selectedPartId;
     if (!selectedId) return;
-    const part = partsRef.find((p) => p.id === selectedId);
+    // Where the piece IS: the authored position is where it stood before it was dragged.
+    const part = currentRoomScene().find((p) => p.id === selectedId);
     if (!part) return;
     const radius = Math.max(part.dimMM[0], part.dimMM[1], part.dimMM[2]) / 1000;
     const dist = Math.max(2.5, radius * 2.5);
@@ -71,13 +76,42 @@ export function CameraRig() {
       part.pos[2] + dist * 0.7,
     );
     animatingUntil.current = performance.now() + 700;
+    // None of the set views is true any more. Left pressed, asking for that same view
+    // next would change nothing in the store, and the camera would stay on the piece.
+    useStudio.getState().setView('free');
     invalidate();
-  }, [frameToken, partsRef, invalidate]);
+  }, [frameToken, invalidate]);
 
   /** The camera is the user's now: stop flying to a preset and press none of them. */
   const takeCamera = () => {
     animatingUntil.current = 0;
     if (useStudio.getState().viewPreset !== 'free') useStudio.getState().setView('free');
+  };
+
+  /** One press on the number pad, one flight. */
+  const onPress = (press: NumpadPress) => {
+    const s = useStudio.getState();
+    if (press === 'frame') {
+      if (s.selectedPartId) s.frameSelected();
+      return;
+    }
+    if (press !== 'opposite') {
+      s.setView(press);
+      return;
+    }
+    const ctrl = ctrlRef.current;
+    if (!ctrl) return;
+    // Mid-flight, the other side of where the camera is GOING: 1 then 9 is the back wall
+    // however quickly the two are pressed.
+    const flying = performance.now() < animatingUntil.current;
+    const look = flying ? targetLook.current.clone() : ctrl.target.clone();
+    const from = flying ? targetCam.current : camera.position;
+    const goal = orbitOffset(new Vector3().subVectors(from, look), Math.PI).add(look);
+    takeCamera();
+    targetLook.current.copy(look);
+    targetCam.current.copy(goal);
+    animatingUntil.current = performance.now() + 800;
+    invalidate();
   };
 
   return (
@@ -94,10 +128,10 @@ export function CameraRig() {
         enableDamping
         dampingFactor={0.12}
         makeDefault
-        minDistance={2.2}
-        maxDistance={14}
-        minPolarAngle={0.15}
-        maxPolarAngle={Math.PI - 0.15}
+        minDistance={CAMERA_LIMITS.near}
+        maxDistance={CAMERA_LIMITS.far}
+        minPolarAngle={CAMERA_LIMITS.minPolar}
+        maxPolarAngle={CAMERA_LIMITS.maxPolar}
         target={[0, 1.0, 0]}
         // Orbiting, panning or zooming makes the camera the user's: none of the three
         // view buttons is true any more, so none shows pressed (ViewGizmo). On the first
@@ -124,7 +158,7 @@ export function CameraRig() {
         animatingUntil={animatingUntil}
         tweening={tweening}
       />
-      <KeyboardNav ctrlRef={ctrlRef} enabled={!dragging} onMove={takeCamera} />
+      <KeyboardNav ctrlRef={ctrlRef} enabled={!dragging} onMove={takeCamera} onPress={onPress} />
     </>
   );
 }
@@ -143,12 +177,18 @@ function CameraTween({
   tweening: MutableRefObject<boolean>;
 }) {
   const { camera, invalidate } = useThree();
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (performance.now() > animatingUntil.current) return;
-    const k = 0.08;
-    camera.position.lerp(camRef.current, k);
+    // 8% of the way per 60th of a second, by the clock rather than per frame: counted in
+    // frames, a slow machine ran out of time a third of the way to the view it had
+    // already lit the button for. Capped for the same reason as MAX_STEP_S.
+    const k = 1 - Math.pow(0.92, Math.min(delta, 0.15) * 60);
     if (ctrlRef.current) {
-      ctrlRef.current.target.lerp(lookRef.current, k);
+      const target = ctrlRef.current.target;
+      const offset = new Vector3().subVectors(camera.position, target);
+      const goal = new Vector3().subVectors(camRef.current, lookRef.current);
+      target.lerp(lookRef.current, k);
+      camera.position.copy(target).add(easeOffset(offset, goal, k));
       tweening.current = true;
       try {
         ctrlRef.current.update();
@@ -162,7 +202,8 @@ function CameraTween({
 }
 
 // Build-mode keyboard navigation (Paralives-style). Arrow keys pan across the
-// floor plane, Q/E orbit. Respects frameloop="demand" by invalidating while keys
+// floor plane, Q/E orbit, and the number pad does everything (lib/numpad-nav.ts).
+// Respects frameloop="demand" by invalidating while keys
 // are held.
 //
 // WASD is NOT a pan. It was, conditionally — only while nothing was selected,
@@ -175,19 +216,32 @@ function CameraTween({
 // arrows and Q/E — so removing it takes nothing anyone was told they had.
 const NAV_KEYS = new Set(['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'q', 'e']);
 const UP = new Vector3(0, 1, 0);
+const ORBIT_SPEED = 1.8; // rad/s
+const ZOOM_SPEED = 1.1; // e-folds/s: about 3× nearer for each second held
+/** The longest step one frame may take. The loop is demand-driven, so the first frame
+ *  after a pause reports the whole pause as its delta, and a tap would fling the camera. */
+const MAX_STEP_S = 0.05;
 
 function KeyboardNav({
   ctrlRef,
   enabled,
   onMove,
+  onPress,
 }: {
   ctrlRef: MutableRefObject<OrbitControlsImpl | null>;
   enabled: boolean;
   /** The keys moved the camera: it is the user's, as after an orbit. */
   onMove: () => void;
+  onPress: (press: NumpadPress) => void;
 }) {
   const { camera, invalidate } = useThree();
   const keys = useRef<Set<string>>(new Set());
+  const pad = useRef<Set<NumpadHold>>(new Set());
+  // The listeners are bound once; these are what they read.
+  const live = useRef({ enabled, onPress });
+  useEffect(() => {
+    live.current = { enabled, onPress };
+  });
 
   useEffect(() => {
     function isTyping(t: EventTarget | null) {
@@ -199,6 +253,22 @@ function KeyboardNav({
       // plan while it is parked, and preventDefault here would eat them.
       if (!roomHost.get().attached) return;
       if (isTyping(e.target)) return;
+      // The pad first, by physical key: with Num Lock off its 8 is also an ArrowUp.
+      const hold = numpadHold(e);
+      const press = numpadPress(e);
+      if (hold || press) {
+        // Digits are characters, so like the other single keys they need the room to
+        // have the keyboard (WCAG 2.1.4).
+        if (!roomKeysArmed(e.target)) return;
+        e.preventDefault();
+        if (hold) {
+          pad.current.add(hold);
+          invalidate();
+        } else if (press && !e.repeat && live.current.enabled) {
+          live.current.onPress(press);
+        }
+        return;
+      }
       // A slider owns its arrows — the sun's handle, the rail's day track. Without
       // this, stepping the clock from the keyboard also slid the camera sideways. So
       // does a list or a menu walked with them (a Select, the scene's context menu):
@@ -212,22 +282,35 @@ function KeyboardNav({
     }
     function up(e: KeyboardEvent) {
       keys.current.delete(e.key.toLowerCase());
+      // By code alone: a modifier picked up mid-hold must not strand the key.
+      const hold = numpadHold({ code: e.code, ctrlKey: false, metaKey: false, altKey: false });
+      if (hold) pad.current.delete(hold);
+    }
+    // Switching windows with a key down never delivers its keyup, and the camera would
+    // drift until the same key was pressed again.
+    function release() {
+      keys.current.clear();
+      pad.current.clear();
     }
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
+    window.addEventListener('blur', release);
     return () => {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', release);
     };
   }, [invalidate]);
 
-  useFrame((_, delta) => {
+  useFrame((_, frameDelta) => {
+    const delta = Math.min(frameDelta, MAX_STEP_S);
     const ks = keys.current;
+    const held = pad.current;
     const ctrl = ctrlRef.current;
-    if (!enabled || ks.size === 0 || !ctrl) return;
+    if (!enabled || (ks.size === 0 && held.size === 0) || !ctrl) return;
 
     const panSpeed = 3.2 * delta;
-    const rotSpeed = 1.8 * delta;
+    const rotSpeed = ORBIT_SPEED * delta;
 
     // Ground-plane forward (camera→target, flattened) + right vectors.
     const fwd = new Vector3().subVectors(ctrl.target, camera.position);
@@ -247,22 +330,23 @@ function KeyboardNav({
       ctrl.target.add(move);
     }
 
-    // Q/E orbit camera around the target about the vertical axis.
-    let ang = 0;
-    if (ks.has('q')) ang += rotSpeed;
-    if (ks.has('e')) ang -= rotSpeed;
-    if (ang !== 0) {
+    // Q/E and the pad's 4/6 turn about the target, 8/2 lift and lower, +/− zoom.
+    let yaw = 0;
+    if (ks.has('q') || held.has('orbit-left')) yaw -= rotSpeed;
+    if (ks.has('e') || held.has('orbit-right')) yaw += rotSpeed;
+    let rise = 0;
+    if (held.has('orbit-up')) rise += rotSpeed;
+    if (held.has('orbit-down')) rise -= rotSpeed;
+    let zoom = 1;
+    if (held.has('zoom-in')) zoom *= Math.exp(-ZOOM_SPEED * delta);
+    if (held.has('zoom-out')) zoom *= Math.exp(ZOOM_SPEED * delta);
+    const turned = yaw !== 0 || rise !== 0 || zoom !== 1;
+    if (turned) {
       const off = new Vector3().subVectors(camera.position, ctrl.target);
-      const cos = Math.cos(ang);
-      const sin = Math.sin(ang);
-      const nx = off.x * cos - off.z * sin;
-      const nz = off.x * sin + off.z * cos;
-      off.x = nx;
-      off.z = nz;
-      camera.position.copy(ctrl.target).add(off);
+      camera.position.copy(ctrl.target).add(orbitOffset(off, yaw, rise, zoom));
     }
 
-    if (move.lengthSq() > 0 || ang !== 0) onMove();
+    if (move.lengthSq() > 0 || turned) onMove();
     ctrl.update();
     invalidate();
   });

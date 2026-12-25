@@ -169,6 +169,61 @@ function modelSections(): HelpSectionSpec[] {
       ),
     },
     {
+      id: 'numpad',
+      nav: 'Number pad',
+      icon: 'grid',
+      title: 'The number pad',
+      note: 'Click the room first. It works with Num Lock on or off.',
+      body: (
+        <HelpKeys>
+          <HelpKey
+            keys={
+              <>
+                <Kb>4</Kb>
+                <Kb>6</Kb>
+              </>
+            }
+          >
+            swing the camera left or right
+          </HelpKey>
+          <HelpKey
+            keys={
+              <>
+                <Kb>8</Kb>
+                <Kb>2</Kb>
+              </>
+            }
+          >
+            raise or lower it
+          </HelpKey>
+          <HelpKey
+            keys={
+              <>
+                <Kb>+</Kb>
+                <Kb>−</Kb>
+              </>
+            }
+          >
+            zoom in or out
+          </HelpKey>
+          <HelpKey
+            keys={
+              <>
+                <Kb>1</Kb>
+                <Kb>3</Kb>
+                <Kb>7</Kb>
+              </>
+            }
+          >
+            look from the front, the side or the top
+          </HelpKey>
+          <HelpKey keys={<Kb>9</Kb>}>look from the opposite side</HelpKey>
+          <HelpKey keys={<Kb>0</Kb>}>back to the corner</HelpKey>
+          <HelpKey keys={<Kb>.</Kb>}>fly to the selection</HelpKey>
+        </HelpKeys>
+      ),
+    },
+    {
       id: 'keys',
       nav: 'Shortcuts',
       icon: 'key',

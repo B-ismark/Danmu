@@ -15,6 +15,7 @@
 
 import type { ReactNode } from 'react';
 import { useStudio } from '@/lib/store';
+import { focusStudioSurface } from './KeyboardShortcuts';
 import { usePhoneStudio } from './NarrowViewportBanner';
 
 type Preset = 'front' | 'top' | 'iso';
@@ -76,7 +77,12 @@ export function ViewGizmo() {
           <button
             key={c.value}
             type="button"
-            onClick={() => setView(c.value)}
+            onClick={(e) => {
+              setView(c.value);
+              // A pointer press hands the keyboard back to the room, so the number pad
+              // carries on from the view just picked. A keyboard press keeps its place.
+              if (e.detail > 0) focusStudioSurface();
+            }}
             aria-pressed={on}
             aria-label={c.label}
             title={c.label}
