@@ -384,7 +384,7 @@ cannot tell you: how a change looks, feels, sounds or behaves on a real device.
 - **Where:** 3D tab, click the room, then the pad: hold 4/6/8/2 and +/−; tap 1, 9, 3, 7, 0; select a piece you have dragged and tap the dot. Num Lock on, then off. How this works → Number pad.
 - **Wrong looks like:** a tap jumping rather than nudging; 9 cutting through the room instead of going round it; a hold that feels too fast, too slow or keeps drifting after release; the dot removing the piece; the view buttons feeling different from before.
 - **Needs:** a real number pad and a real GPU (poses checked headless at a few frames a second).
-- **Rides:** this branch (`claude/exciting-ritchie-42r05n`)
+- **Rides:** `d881698` (B-ismark/Danmu#353)
 
 ## Look and light
 

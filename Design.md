@@ -1554,7 +1554,8 @@ pair and they are **one row**, and the measured one survives in either photo ord
   (`lib/numpad-nav.ts`): 4/6 swing, 8/2 raise and lower, +/− zoom, 1/3/7 front, side and
   top, 9 the opposite side, 0 the corner, dot flies to the selection. It is read by
   `e.code`, so Num Lock changes nothing — in particular the dot, which arrives as
-  `Delete` with the lock off, never removes a piece on the 3D tab. Flights go round the
+  `Delete` with the lock off, never removes a piece on the 3D tab (`isDeleteKey`, asked by the
+  shortcut and by the Catalog's rows). Flights run by the clock and go round the
   room, not through it (`easeOffset`, `lib/camera-orbit.ts`). Naming them here because "Maya-style modes" was all this said, and
   `Draggable.tsx`'s own header filled the gap with "W=move E=rotate R=scale", which is
   wrong and was believed.

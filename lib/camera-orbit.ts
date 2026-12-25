@@ -17,11 +17,18 @@ export function orbitOffset(offset: Vector3, yaw: number, rise = 0, zoom = 1): V
   return new Vector3().setFromSpherical(s);
 }
 
-/** One step of a flight from `offset` towards `goal`, going AROUND the target.
+/** How far along a flight is, 0 to 1: quick away, slow in, and exactly 1 when time is up. */
+export function flightProgress(elapsedMs: number, durationMs: number): number {
+  if (elapsedMs >= durationMs) return 1;
+  const eased = (ms: number) => 1 - Math.pow(0.92, (ms * 60) / 1000);
+  return eased(Math.max(0, elapsedMs)) / eased(durationMs);
+}
+
+/** The point a fraction `k` of the way from `offset` to `goal`, going AROUND the target.
  *
  *  A straight line between two opposite views runs through the middle of the room,
- *  where OrbitControls holds the camera at its nearest distance: each step in is pushed
- *  straight back out, and the flight stops halfway for good. */
+ *  where OrbitControls holds the camera at its nearest distance, so the flight would
+ *  press up against the furniture and snap out the other side. */
 export function easeOffset(offset: Vector3, goal: Vector3, k: number): Vector3 {
   const a = new Spherical().setFromVector3(offset);
   const b = new Spherical().setFromVector3(goal);

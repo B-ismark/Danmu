@@ -39,7 +39,7 @@ import { ANNOUNCE_EVENT, announce } from '@/lib/announce';
 import { settingsHref } from '@/lib/settings-return';
 import { toast } from '@/components/ui/StorageToast';
 import { isHideInterfaceKey, toggleInterface } from '@/lib/hide-interface';
-import { isNumpadCameraKey } from '@/lib/numpad-nav';
+import { isDeleteKey } from '@/lib/numpad-nav';
 import { isPickingColor, setPickingColor } from '@/lib/eyedropper';
 
 export const STUDIO_SURFACE_ID = 'danmu-studio-surface';
@@ -694,17 +694,11 @@ export function KeyboardShortcuts() {
       // itself has focus (WCAG 2.1.4).
       if (!studioSurfaceFocused()) return;
 
-      // On the 3D tab the number pad is the camera's (`CameraRig`). Its dot arrives as
-      // Delete with Num Lock off, and "fly to the selection" must not remove it.
-      if (!onPlanTab.current && isNumpadCameraKey(e)) return;
-
       const s = useStudio.getState();
-      switch (e.key) {
-        case 'Delete':
-        case 'Backspace':
-          e.preventDefault();
-          deleteSelection();
-          return;
+      if (isDeleteKey(e)) {
+        e.preventDefault();
+        deleteSelection();
+        return;
       }
       // The gizmo's three modes only exist on the 3D tab. Armed on the plan they
       // silently changed a setting on the other screen — press R over a floor plan

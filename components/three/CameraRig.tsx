@@ -8,7 +8,7 @@ import { MOUSE, Vector3 } from 'three';
 import { useStudio } from '@/lib/store';
 import { roomHost } from '@/lib/room-host';
 import { currentRoomScene } from '@/lib/room-scene';
-import { CAMERA_LIMITS, easeOffset, orbitOffset } from '@/lib/camera-orbit';
+import { CAMERA_LIMITS, easeOffset, flightProgress, orbitOffset } from '@/lib/camera-orbit';
 import { numpadHold, numpadPress, type NumpadHold, type NumpadPress } from '@/lib/numpad-nav';
 import { roomKeysArmed } from '@/components/studio/KeyboardShortcuts';
 
@@ -19,6 +19,16 @@ const PRESETS = {
   side: { pos: [5.8, 1.6, 0] as const, target: [0, 1.2, 0] as const },
   top: { pos: [0, 8.5, 0.2] as const, target: [0, 0, 0] as const },
   iso: { pos: [5.0, 4.5, 5.5] as const, target: [0, 1.0, 0] as const },
+};
+
+/** The camera on its way to `cam`, looking at `look`. `from` is filled in by the first
+ *  frame that draws it. */
+type Flight = {
+  cam: Vector3;
+  look: Vector3;
+  startedAt: number;
+  ms: number;
+  from?: { offset: Vector3; look: Vector3 };
 };
 
 export function CameraRig() {
@@ -33,9 +43,7 @@ export function CameraRig() {
   const frameToken = useStudio((s) => s.frameSelectedToken);
   const ctrlRef = useRef<OrbitControlsImpl>(null);
   const { camera, invalidate } = useThree();
-  const targetCam = useRef(new Vector3());
-  const targetLook = useRef(new Vector3());
-  const animatingUntil = useRef(0);
+  const flight = useRef<Flight | null>(null);
   /** A pointer or wheel gesture of the user's own is on the controls. */
   const handOn = useRef(false);
   /** The tween is calling `update()` itself, so the change it reports is ours. */
@@ -51,9 +59,7 @@ export function CameraRig() {
     // is nothing to fly to, and flying to PRESETS.free would snap away from where they are.
     if (view === 'free') return;
     const p = PRESETS[view];
-    targetCam.current.set(p.pos[0], p.pos[1], p.pos[2]);
-    targetLook.current.set(p.target[0], p.target[1], p.target[2]);
-    animatingUntil.current = performance.now() + 800;
+    flight.current = { cam: new Vector3(...p.pos), look: new Vector3(...p.target), startedAt: performance.now(), ms: 800 };
     invalidate();
   }, [view, invalidate]);
 
@@ -62,6 +68,9 @@ export function CameraRig() {
     if (frameToken === lastFrameToken.current) return;
     lastFrameToken.current = frameToken;
     if (frameToken === 0) return;
+    // F on the plan bumps the same token. The camera is parked there, so it neither
+    // flies nor lets go of the view it is still standing at.
+    if (!roomHost.get().attached) return;
     const selectedId = useStudio.getState().selectedPartId;
     if (!selectedId) return;
     // Where the piece IS: the authored position is where it stood before it was dragged.
@@ -69,13 +78,12 @@ export function CameraRig() {
     if (!part) return;
     const radius = Math.max(part.dimMM[0], part.dimMM[1], part.dimMM[2]) / 1000;
     const dist = Math.max(2.5, radius * 2.5);
-    targetLook.current.set(part.pos[0], part.pos[1] + part.dimMM[2] / 2000, part.pos[2]);
-    targetCam.current.set(
-      part.pos[0] + dist * 0.7,
-      part.pos[1] + dist * 0.6,
-      part.pos[2] + dist * 0.7,
-    );
-    animatingUntil.current = performance.now() + 700;
+    flight.current = {
+      cam: new Vector3(part.pos[0] + dist * 0.7, part.pos[1] + dist * 0.6, part.pos[2] + dist * 0.7),
+      look: new Vector3(part.pos[0], part.pos[1] + part.dimMM[2] / 2000, part.pos[2]),
+      startedAt: performance.now(),
+      ms: 700,
+    };
     // None of the set views is true any more. Left pressed, asking for that same view
     // next would change nothing in the store, and the camera would stay on the piece.
     useStudio.getState().setView('free');
@@ -84,7 +92,7 @@ export function CameraRig() {
 
   /** The camera is the user's now: stop flying to a preset and press none of them. */
   const takeCamera = () => {
-    animatingUntil.current = 0;
+    flight.current = null;
     if (useStudio.getState().viewPreset !== 'free') useStudio.getState().setView('free');
   };
 
@@ -103,14 +111,11 @@ export function CameraRig() {
     if (!ctrl) return;
     // Mid-flight, the other side of where the camera is GOING: 1 then 9 is the back wall
     // however quickly the two are pressed.
-    const flying = performance.now() < animatingUntil.current;
-    const look = flying ? targetLook.current.clone() : ctrl.target.clone();
-    const from = flying ? targetCam.current : camera.position;
+    const look = (flight.current?.look ?? ctrl.target).clone();
+    const from = flight.current?.cam ?? camera.position;
     const goal = orbitOffset(new Vector3().subVectors(from, look), Math.PI).add(look);
     takeCamera();
-    targetLook.current.copy(look);
-    targetCam.current.copy(goal);
-    animatingUntil.current = performance.now() + 800;
+    flight.current = { cam: goal, look, startedAt: performance.now(), ms: 800 };
     invalidate();
   };
 
@@ -152,10 +157,8 @@ export function CameraRig() {
         }}
       />
       <CameraTween
-        camRef={targetCam}
-        lookRef={targetLook}
+        flight={flight}
         ctrlRef={ctrlRef}
-        animatingUntil={animatingUntil}
         tweening={tweening}
       />
       <KeyboardNav ctrlRef={ctrlRef} enabled={!dragging} onMove={takeCamera} onPress={onPress} />
@@ -164,37 +167,33 @@ export function CameraRig() {
 }
 
 function CameraTween({
-  camRef,
-  lookRef,
+  flight,
   ctrlRef,
-  animatingUntil,
   tweening,
 }: {
-  camRef: MutableRefObject<Vector3>;
-  lookRef: MutableRefObject<Vector3>;
+  flight: MutableRefObject<Flight | null>;
   ctrlRef: MutableRefObject<OrbitControlsImpl | null>;
-  animatingUntil: MutableRefObject<number>;
   tweening: MutableRefObject<boolean>;
 }) {
   const { camera, invalidate } = useThree();
-  useFrame((_, delta) => {
-    if (performance.now() > animatingUntil.current) return;
-    // 8% of the way per 60th of a second, by the clock rather than per frame: counted in
-    // frames, a slow machine ran out of time a third of the way to the view it had
-    // already lit the button for. Capped for the same reason as MAX_STEP_S.
-    const k = 1 - Math.pow(0.92, Math.min(delta, 0.15) * 60);
-    if (ctrlRef.current) {
-      const target = ctrlRef.current.target;
-      const offset = new Vector3().subVectors(camera.position, target);
-      const goal = new Vector3().subVectors(camRef.current, lookRef.current);
-      target.lerp(lookRef.current, k);
-      camera.position.copy(target).add(easeOffset(offset, goal, k));
-      tweening.current = true;
-      try {
-        ctrlRef.current.update();
-      } finally {
-        tweening.current = false;
-      }
+  useFrame(() => {
+    const f = flight.current;
+    const ctrl = ctrlRef.current;
+    if (!f || !ctrl) return;
+    // Where the clock says the camera should be, not one more step from where it is: the
+    // first frame after a pause, a dropped frame and a slow machine all land in the same
+    // place, and the last frame is the view itself rather than nearly it.
+    f.from ??= { offset: new Vector3().subVectors(camera.position, ctrl.target), look: ctrl.target.clone() };
+    const p = flightProgress(performance.now() - f.startedAt, f.ms);
+    const goal = new Vector3().subVectors(f.cam, f.look);
+    ctrl.target.lerpVectors(f.from.look, f.look, p);
+    camera.position.copy(ctrl.target).add(easeOffset(f.from.offset, goal, p));
+    if (p >= 1) flight.current = null;
+    tweening.current = true;
+    try {
+      ctrl.update();
+    } finally {
+      tweening.current = false;
     }
     invalidate();
   });
@@ -203,8 +202,7 @@ function CameraTween({
 
 // Build-mode keyboard navigation (Paralives-style). Arrow keys pan across the
 // floor plane, Q/E orbit, and the number pad does everything (lib/numpad-nav.ts).
-// Respects frameloop="demand" by invalidating while keys
-// are held.
+// Respects frameloop="demand" by invalidating while keys are held.
 //
 // WASD is NOT a pan. It was, conditionally — only while nothing was selected,
 // because W/S/R are the gizmo modes (see KeyboardShortcuts.tsx) and a selected
@@ -252,6 +250,9 @@ function KeyboardNav({
       // The canvas outlives the 3D tab (lib/room-host.ts); the arrows belong to the
       // plan while it is parked, and preventDefault here would eat them.
       if (!roomHost.get().attached) return;
+      // A Mac sends no keyup for a key let go while Cmd is down, so Cmd lets go of all
+      // of them. One still held says so itself, by repeating.
+      if (e.key === 'Meta') release();
       if (isTyping(e.target)) return;
       // The pad first, by physical key: with Num Lock off its 8 is also an ArrowUp.
       const hold = numpadHold(e);
@@ -281,6 +282,7 @@ function KeyboardNav({
       invalidate();
     }
     function up(e: KeyboardEvent) {
+      if (e.key === 'Meta') release();
       keys.current.delete(e.key.toLowerCase());
       // By code alone: a modifier picked up mid-hold must not strand the key.
       const hold = numpadHold({ code: e.code, ctrlKey: false, metaKey: false, altKey: false });
